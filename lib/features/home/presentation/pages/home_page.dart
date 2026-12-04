@@ -168,9 +168,23 @@ class _HomePageState extends ConsumerState<HomePage> {
                       child: Builder(
                         builder: (context) {
                           final cards = <Widget>[
-                            if (moduleConfig.manualEdit)
+                            if (moduleConfig.camera)
                               HeroActionCard(
                                 index: 0,
+                                icon: Icons.photo_camera_rounded,
+                                accentColor: const Color(0xFF0EA5E9),
+                                backgroundColor: const Color(0xFFE0F2FE),
+                                backgroundColorDark: const Color(0xFF0C4A6E),
+                                previewAsset: 'assets/home/hub_filtros.png',
+                                title: 'Tirar foto com dicas',
+                                description:
+                                    'A câmera te ajuda a acertar a foto, já com filtro.',
+                                onTap: () =>
+                                    Navigator.of(context).pushNamed('/camera'),
+                              ),
+                            if (moduleConfig.manualEdit)
+                              HeroActionCard(
+                                index: 1,
                                 icon: Icons.back_hand_outlined,
                                 accentColor: BrandVisual.blue,
                                 backgroundColor: const Color(0xFFE7F3FF),
@@ -185,7 +199,7 @@ class _HomePageState extends ConsumerState<HomePage> {
                               ),
                             if (moduleConfig.aiEdit && plansOn)
                               HeroActionCard(
-                                index: 1,
+                                index: 2,
                                 icon: Icons.auto_awesome,
                                 accentColor: const Color(0xFF22C55E),
                                 backgroundColor: const Color(0xFFECFDF5),
@@ -208,7 +222,7 @@ class _HomePageState extends ConsumerState<HomePage> {
                               ),
                             if (moduleConfig.textToImage && plansOn)
                               HeroActionCard(
-                                index: 2,
+                                index: 3,
                                 icon: Icons.text_fields_rounded,
                                 accentColor: const Color(0xFF8B5CF6),
                                 backgroundColor: const Color(0xFFF5F3FF),
@@ -226,7 +240,7 @@ class _HomePageState extends ConsumerState<HomePage> {
                               ),
                             if (moduleConfig.multiImage && plansOn)
                               HeroActionCard(
-                                index: 3,
+                                index: 4,
                                 icon: Icons.layers_rounded,
                                 accentColor: const Color(0xFFF59E0B),
                                 backgroundColor: const Color(0xFFFFFBEB),
@@ -244,7 +258,7 @@ class _HomePageState extends ConsumerState<HomePage> {
                               ),
                             if (moduleConfig.removeBackground && plansOn)
                               HeroActionCard(
-                                index: 4,
+                                index: 5,
                                 icon: Icons.grid_on_rounded,
                                 accentColor: const Color(0xFFEC4899),
                                 backgroundColor: const Color(0xFFFDF2F8),

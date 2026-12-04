@@ -2,7 +2,8 @@ import 'dart:io';
 
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
-import 'package:image_picker/image_picker.dart';
+
+import '../../../../camera/presentation/pages/camera_page.dart';
 
 import '../../../../../core/providers/enable_plans_provider.dart';
 import '../../../../../core/theme/app_colors.dart';
@@ -48,14 +49,15 @@ class _ManualEditorEntryPageState extends ConsumerState<ManualEditorEntryPage> {
   }
 
   Future<void> _pickFromCamera() async {
-    final picker = ImagePicker();
-    final image = await picker.pickImage(
-      source: ImageSource.camera,
-      imageQuality: 92,
+    // Usa a câmera do Editaí (nível, dicas e filtros) em vez da nativa.
+    final path = await Navigator.of(context).pushNamed<String>(
+      '/camera',
+      arguments: const CameraPageArgs(returnPhotoPath: true),
     );
-    if (image == null) return;
-    setState(() => _selectedPath = image.path);
+    if (path == null || !mounted) return;
+    setState(() => _selectedPath = path);
   }
+
 
   @override
   Widget build(BuildContext context) {

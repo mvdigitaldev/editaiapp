@@ -70,8 +70,13 @@ dependencies:
   # Beauty Engine — MediaPipe Face/Pose (Sprint 03+)
   beauty_mediapipe:
     path: packages/beauty_mediapipe
+  # Câmera nativa (AVFoundation / CameraX) com qualidade máxima.
+  editai_camera:
+    path: packages/editai_camera
   pro_image_editor: 11.3.0
   flutter_image_filters: 0.0.28
+  sensors_plus: ^7.1.1
+  flutter_tts: ^4.2.5
 
 dev_dependencies:
   flutter_test:

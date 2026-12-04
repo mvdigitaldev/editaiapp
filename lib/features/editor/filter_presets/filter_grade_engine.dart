@@ -438,6 +438,11 @@ List<List<double>> filterTuneToColorMatrices(FilterTuneParams tune) {
   return matrices;
 }
 
+/// Uma única matrix 4x5 (para `ColorFilter.matrix`) equivalente ao tune.
+/// Usada no preview ao vivo da câmera; a LUT completa é aplicada no export.
+List<double> filterTuneToMergedColorMatrix(FilterTuneParams tune) =>
+    _mergeColorMatrices(filterTuneToColorMatrices(tune));
+
 List<double> _mergeColorMatrices(List<List<double>> matrices) {
   var combined = <double>[
     1, 0, 0, 0, 0,

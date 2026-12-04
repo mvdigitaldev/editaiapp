@@ -18,14 +18,17 @@ import '../../../subscription/presentation/providers/credits_usage_provider.dart
 import '../utils/edit_submission_helpers.dart';
 
 class EditImagePage extends ConsumerStatefulWidget {
-  const EditImagePage({super.key});
+  const EditImagePage({super.key, this.initialImagePath});
+
+  /// Foto já escolhida (ex.: vinda da câmera do Editaí).
+  final String? initialImagePath;
 
   @override
   ConsumerState<EditImagePage> createState() => _EditImagePageState();
 }
 
 class _EditImagePageState extends ConsumerState<EditImagePage> {
-  String? _selectedImagePath;
+  late String? _selectedImagePath = widget.initialImagePath;
   final _promptController = TextEditingController();
   bool _isLoading = false;
 

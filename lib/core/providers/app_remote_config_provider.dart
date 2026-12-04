@@ -10,6 +10,7 @@ const moduleMultiImageEnabledKey = 'module_multi_image_enabled';
 const moduleRemoveBackgroundEnabledKey =
     'module_remove_background_enabled';
 const moduleFaceLabEnabledKey = 'module_face_lab_enabled';
+const moduleCameraEnabledKey = 'module_camera_enabled';
 
 final appSettingsDataSourceProvider = Provider<AppSettingsDataSource>((ref) {
   return AppSettingsDataSourceImpl(Supabase.instance.client);
@@ -25,6 +26,7 @@ final homeModuleConfigProvider = FutureProvider<HomeModuleConfig>((ref) async {
       moduleMultiImageEnabledKey,
       moduleRemoveBackgroundEnabledKey,
       moduleFaceLabEnabledKey,
+      moduleCameraEnabledKey,
     ]);
     return HomeModuleConfig.fromSettings(values);
   } catch (_) {
@@ -41,6 +43,7 @@ class HomeModuleConfig {
     required this.multiImage,
     required this.removeBackground,
     required this.faceLab,
+    this.camera = true,
   });
 
   const HomeModuleConfig.allEnabled()
@@ -49,7 +52,8 @@ class HomeModuleConfig {
         textToImage = true,
         multiImage = true,
         removeBackground = true,
-        faceLab = true;
+        faceLab = true,
+        camera = true;
 
   factory HomeModuleConfig.fromSettings(Map<String, String> settings) {
     return HomeModuleConfig(
@@ -60,6 +64,7 @@ class HomeModuleConfig {
       removeBackground:
           _parseEnabled(settings[moduleRemoveBackgroundEnabledKey]),
       faceLab: _parseEnabled(settings[moduleFaceLabEnabledKey]),
+      camera: _parseEnabled(settings[moduleCameraEnabledKey]),
     );
   }
 
@@ -71,6 +76,9 @@ class HomeModuleConfig {
 
   /// Laboratório facial (toggles V3 / debug) no hub de retoque.
   final bool faceLab;
+
+  /// Câmera com dicas e filtros ao vivo.
+  final bool camera;
 
   static bool _parseEnabled(String? value) {
     if (value == null || value.trim().isEmpty) return true;

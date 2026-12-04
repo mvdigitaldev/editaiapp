@@ -1,0 +1,237 @@
+/// Câmera nativa do Editaí.
+///
+/// - iOS: AVFoundation + Core Image (prioridade de qualidade, até 48 MP,
+///   lente ultra-angular 0,5×, nitidez/clareza nativa).
+/// - Android: CameraX + Camera Extensions do Google (HDR/Noite automáticos
+///   quando o aparelho suporta) + nitidez/clareza.
+///
+/// O preview é sempre entregue em retrato; a foto sai já em pé (orientação
+/// aplicada nos pixels) e espelhada na câmera frontal, como o iPhone faz.
+library;
+
+import 'dart:async';
+
+import 'package:flutter/services.dart';
+import 'package:flutter/widgets.dart';
+
+enum EditaiFlashMode { off, auto, on }
+
+class EditaiCameraException implements Exception {
+  EditaiCameraException(this.code, [this.message]);
+
+  /// `permission_denied`, `no_camera`, `not_open`, `capture_failed`…
+  final String code;
+  final String? message;
+
+  @override
+  String toString() => 'EditaiCameraException($code, $message)';
+}
+
+/// Informações da câmera aberta.
+class EditaiCameraPreview {
+  const EditaiCameraPreview({
+    required this.textureId,
+    required this.bufferWidth,
+    required this.bufferHeight,
+    required this.quarterTurns,
+    required this.mirror,
+    required this.isFront,
+    required this.minZoom,
+    required this.maxZoom,
+    required this.hasFlash,
+    this.enhancement,
+    this.photoMegapixels,
+  });
+
+  factory EditaiCameraPreview.fromMap(Map<dynamic, dynamic> m) {
+    return EditaiCameraPreview(
+      textureId: (m['textureId'] as num).toInt(),
+      bufferWidth: (m['width'] as num).toDouble(),
+      bufferHeight: (m['height'] as num).toDouble(),
+      quarterTurns: (m['quarterTurns'] as num?)?.toInt() ?? 0,
+      mirror: m['mirror'] as bool? ?? false,
+      isFront: m['isFront'] as bool? ?? false,
+      minZoom: (m['minZoom'] as num?)?.toDouble() ?? 1,
+      maxZoom: (m['maxZoom'] as num?)?.toDouble() ?? 1,
+      hasFlash: m['hasFlash'] as bool? ?? false,
+      enhancement: m['enhancement'] as String?,
+      photoMegapixels: (m['photoMegapixels'] as num?)?.toDouble(),
+    );
+  }
+
+  final int textureId;
+
+  /// Tamanho do buffer que chega na textura (antes de girar).
+  final double bufferWidth;
+  final double bufferHeight;
+
+  /// Quantos quartos de volta (horário) girar o buffer para ficar em pé.
+  /// iOS: sempre 0 (o buffer já vem em retrato). Android: depende do sensor.
+  final int quarterTurns;
+
+  /// Espelhar o preview na horizontal (câmera frontal no Android).
+  final bool mirror;
+  final bool isFront;
+
+  /// Zoom mínimo/máximo em "x" (0.5 = ultra-angular).
+  final double minZoom;
+  final double maxZoom;
+  final bool hasFlash;
+
+  /// Melhoria automática ativa: `auto`, `hdr` (Android Extensions) ou
+  /// `quality` (iOS: fusão de várias fotos da Apple).
+  final String? enhancement;
+
+  /// Resolução da foto que será tirada, em megapixels (se conhecida).
+  final double? photoMegapixels;
+
+  /// Proporção largura/altura do preview já em pé.
+  double get aspectRatio {
+    final w = quarterTurns.isOdd ? bufferHeight : bufferWidth;
+    final h = quarterTurns.isOdd ? bufferWidth : bufferHeight;
+    return h == 0 ? 3 / 4 : w / h;
+  }
+}
+
+/// Brilho da imagem (0–255) no momento: média, centro e borda.
+class EditaiFrameStats {
+  const EditaiFrameStats({
+    required this.mean,
+    required this.center,
+    required this.edge,
+  });
+
+  final double mean;
+  final double center;
+  final double edge;
+}
+
+class EditaiPhoto {
+  const EditaiPhoto({
+    required this.path,
+    required this.width,
+    required this.height,
+  });
+
+  final String path;
+  final int width;
+  final int height;
+
+  double get megapixels => width * height / 1e6;
+}
+
+class EditaiCamera {
+  EditaiCamera._();
+
+  static const _method = MethodChannel('com.editaiapp/editai_camera');
+  static const _events = EventChannel('com.editaiapp/editai_camera/events');
+
+  static Stream<EditaiFrameStats>? _stats;
+
+  /// Brilho da cena ~3 vezes por segundo (enquanto a câmera está aberta).
+  static Stream<EditaiFrameStats> get frameStats {
+    return _stats ??= _events
+        .receiveBroadcastStream()
+        .where((e) => e is Map && e['type'] == 'stats')
+        .map((e) {
+      final m = e as Map;
+      return EditaiFrameStats(
+        mean: (m['mean'] as num).toDouble(),
+        center: (m['center'] as num).toDouble(),
+        edge: (m['edge'] as num).toDouble(),
+      );
+    }).asBroadcastStream();
+  }
+
+  /// Quais câmeras existem no aparelho.
+  static Future<({bool back, bool front})> availableCameras() async {
+    final m = await _invoke<Map>('availableCameras');
+    return (
+      back: m?['back'] as bool? ?? false,
+      front: m?['front'] as bool? ?? false,
+    );
+  }
+
+  /// Abre a câmera (pede permissão se preciso).
+  ///
+  /// [maxResolution]: usa a maior resolução do sensor (ex.: 48 MP).
+  /// Sem ela, usa ~12–24 MP (mais rápido e arquivos menores).
+  static Future<EditaiCameraPreview> open({
+    required bool front,
+    bool maxResolution = false,
+  }) async {
+    final m = await _invoke<Map>('open', {
+      'front': front,
+      'maxResolution': maxResolution,
+    });
+    if (m == null) throw EditaiCameraException('open_failed');
+    return EditaiCameraPreview.fromMap(m);
+  }
+
+  static Future<void> close() => _invoke('close');
+
+  static Future<void> setFlash(EditaiFlashMode mode) =>
+      _invoke('setFlash', {'mode': mode.name});
+
+  /// Zoom em "x" (0.5, 1, 2…), dentro de [minZoom, maxZoom].
+  static Future<void> setZoom(double zoom) =>
+      _invoke('setZoom', {'zoom': zoom});
+
+  /// Foco e exposição no ponto tocado (0–1, como aparece na tela).
+  static Future<void> setFocusPoint(double x, double y) =>
+      _invoke('setFocusPoint', {'x': x, 'y': y});
+
+  /// Tira a foto.
+  ///
+  /// [deviceRotation]: como a pessoa segura o celular, em graus no sentido
+  /// anti-horário (0 = em pé, 90 = deitado com o topo à esquerda, 180, 270).
+  /// [clarity]: 0–1, nitidez + clareza (contraste local) aplicada na foto.
+  static Future<EditaiPhoto> takePicture({
+    int deviceRotation = 0,
+    double clarity = 0,
+  }) async {
+    final m = await _invoke<Map>('takePicture', {
+      'deviceRotation': deviceRotation,
+      'clarity': clarity.clamp(0.0, 1.0),
+    });
+    if (m == null) throw EditaiCameraException('capture_failed');
+    return EditaiPhoto(
+      path: m['path'] as String,
+      width: (m['width'] as num).toInt(),
+      height: (m['height'] as num).toInt(),
+    );
+  }
+
+  static Future<T?> _invoke<T>(String method, [Object? args]) async {
+    try {
+      return await _method.invokeMethod<T>(method, args);
+    } on PlatformException catch (e) {
+      throw EditaiCameraException(e.code, e.message);
+    } on MissingPluginException {
+      throw EditaiCameraException('no_camera', 'Plugin indisponível');
+    }
+  }
+}
+
+/// Mostra o preview da câmera já em pé (gira/espelha conforme a plataforma).
+class EditaiCameraView extends StatelessWidget {
+  const EditaiCameraView({super.key, required this.preview});
+
+  final EditaiCameraPreview preview;
+
+  @override
+  Widget build(BuildContext context) {
+    Widget child = Texture(textureId: preview.textureId);
+    if (preview.quarterTurns != 0) {
+      child = RotatedBox(quarterTurns: preview.quarterTurns, child: child);
+    }
+    if (preview.mirror) {
+      child = Transform(
+        alignment: Alignment.center,
+        transform: Matrix4.diagonal3Values(-1, 1, 1),
+        child: child,
+      );
+    }
+    return child;
+  }
+}

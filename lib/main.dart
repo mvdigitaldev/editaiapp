@@ -68,6 +68,7 @@ import 'features/support/presentation/pages/admin_support_ticket_list_page.dart'
 import 'features/support/presentation/pages/support_ticket_detail_page.dart';
 import 'features/support/presentation/pages/support_ticket_list_page.dart';
 import 'features/support/presentation/pages/support_ticket_new_page.dart';
+import 'features/camera/presentation/pages/camera_page.dart';
 
 void main() async {
   WidgetsFlutterBinding.ensureInitialized();
@@ -204,6 +205,12 @@ class MyApp extends ConsumerWidget {
           return MainShellPage(initialIndex: index);
         },
         '/manual-editing-hub': (context) => const ManualEditingHubPage(),
+        '/camera': (context) {
+          final args = ModalRoute.of(context)?.settings.arguments;
+          return CameraPage(
+            args: args is CameraPageArgs ? args : const CameraPageArgs(),
+          );
+        },
         '/seamless-collage': (context) => const SeamlessCollagePage(),
         '/manual-editor': (context) => const ManualEditorEntryPage(),
         '/beauty-editor': (context) => const BeautyRetouchHubPage(),
