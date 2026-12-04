@@ -40,6 +40,48 @@ class _SubscriptionPageState extends ConsumerState<SubscriptionPage> {
     return ServerDateUtils.formatForDisplay(date, pattern: 'dd/MM/yyyy');
   }
 
+  ({
+    List<int> durations,
+    bool showTabs,
+    int? effectiveDuration,
+    List<PlanModel> filtered,
+  }) _visiblePlans(List<PlanModel> plans) {
+    final durations = plans
+        .map((plan) => plan.durationMonths ?? 1)
+        .where((duration) => duration > 0)
+        .toSet()
+        .toList()
+      ..sort();
+    final showTabs = durations.length >= 2;
+    final effectiveDuration = showTabs
+        ? (durations.contains(_selectedDuration)
+            ? _selectedDuration
+            : durations.first)
+        : null;
+    final filtered = showTabs
+        ? plans
+            .where(
+              (plan) => (plan.durationMonths ?? 1) == effectiveDuration,
+            )
+            .toList()
+        : plans;
+    return (
+      durations: durations,
+      showTabs: showTabs,
+      effectiveDuration: effectiveDuration,
+      filtered: filtered,
+    );
+  }
+
+  PlanModel? _activePlan(List<PlanModel> filtered) {
+    final current = _selectedPlan;
+    if (current != null && filtered.any((plan) => plan.id == current.id)) {
+      return current;
+    }
+    if (filtered.isEmpty) return null;
+    return filtered.first;
+  }
+
   @override
   Widget build(BuildContext context) {
     final plansOn = ref.watch(enablePlansProvider).valueOrNull == true;
@@ -49,6 +91,10 @@ class _SubscriptionPageState extends ConsumerState<SubscriptionPage> {
     final hasPaidPlan = user != null &&
         user.subscriptionTier.toLowerCase() != 'free';
     final isDark = Theme.of(context).brightness == Brightness.dark;
+    final loadedPlans = plansAsync.valueOrNull;
+    final visible = loadedPlans == null ? null : _visiblePlans(loadedPlans);
+    final activePlan =
+        visible == null ? null : _activePlan(visible.filtered);
 
     if (!plansOn) {
       return const Scaffold(
@@ -109,7 +155,7 @@ class _SubscriptionPageState extends ConsumerState<SubscriptionPage> {
                     ),
                     const SizedBox(height: 8),
                     Text(
-                      'Escolha o plano que melhor se adapta ao seu fluxo de trabalho profissional.',
+                      'O plano para editar suas fotos com IA.',
                       style: AppTextStyles.bodySmall.copyWith(
                         color: isDark
                             ? AppColors.textTertiary
@@ -131,7 +177,7 @@ class _SubscriptionPageState extends ConsumerState<SubscriptionPage> {
                     ],
                     const SizedBox(height: 24),
                     Text(
-                      'Planos disponíveis para você',
+                      'Plano disponível',
                       style: AppTextStyles.headingSmall.copyWith(
                         color: isDark ? AppColors.textLight : AppColors.textPrimary,
                         fontWeight: FontWeight.w600,
@@ -139,7 +185,7 @@ class _SubscriptionPageState extends ConsumerState<SubscriptionPage> {
                     ),
                     const SizedBox(height: 4),
                     Text(
-                      'Escolha o período e o plano que melhor se encaixa no seu ritmo.',
+                      'Assine para usar a IA do Editaí.',
                       style: AppTextStyles.bodySmall.copyWith(
                         color: isDark
                             ? AppColors.textTertiary
@@ -149,29 +195,12 @@ class _SubscriptionPageState extends ConsumerState<SubscriptionPage> {
                     const SizedBox(height: 16),
                     plansAsync.when(
                       data: (plans) {
-                        final availableDurations = plans
-                            .map((p) => p.durationMonths ?? 1)
-                            .where((d) => d > 0)
-                            .toSet()
-                            .toList()
-                          ..sort();
-
-                        final showTabs = availableDurations.length >= 2;
-                        final effectiveDuration = showTabs
-                            ? (availableDurations.contains(_selectedDuration)
-                                ? _selectedDuration
-                                : availableDurations.first)
-                            : null;
-
-                        final filtered = showTabs
-                            ? plans
-                                .where(
-                                  (p) =>
-                                      (p.durationMonths ?? 1) ==
-                                      effectiveDuration,
-                                )
-                                .toList()
-                            : plans;
+                        final shown = _visiblePlans(plans);
+                        final availableDurations = shown.durations;
+                        final showTabs = shown.showTabs;
+                        final effectiveDuration = shown.effectiveDuration;
+                        final filtered = shown.filtered;
+                        final selected = _activePlan(filtered);
 
                         return Column(
                           crossAxisAlignment: CrossAxisAlignment.start,
@@ -229,8 +258,7 @@ class _SubscriptionPageState extends ConsumerState<SubscriptionPage> {
                                       tier: plan.durationText.toUpperCase(),
                                       name: plan.name,
                                       price: plan.formattedPrice,
-                                      isHighlighted:
-                                          _selectedPlan?.id == plan.id,
+                                      isHighlighted: selected?.id == plan.id,
                                       features: plan.features,
                                       onTap: () {
                                         setState(() {
@@ -300,8 +328,8 @@ class _SubscriptionPageState extends ConsumerState<SubscriptionPage> {
                 children: [
                   AppButton(
                     text: 'ASSINAR AGORA',
-                    onPressed: _selectedPlan == null ? null : () {
-                      final plan = _selectedPlan;
+                    onPressed: activePlan == null ? null : () {
+                      final plan = activePlan;
                       if (plan == null) return;
 
                       final link = plan.linkPayment;

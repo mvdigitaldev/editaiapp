@@ -206,7 +206,7 @@ class _HomePageState extends ConsumerState<HomePage> {
                                       .pushNamed('/ai-edit-showcase');
                                 },
                               ),
-                            if (moduleConfig.textToImage)
+                            if (moduleConfig.textToImage && plansOn)
                               HeroActionCard(
                                 index: 2,
                                 icon: Icons.text_fields_rounded,
@@ -224,7 +224,7 @@ class _HomePageState extends ConsumerState<HomePage> {
                                   '/text-to-image',
                                 ),
                               ),
-                            if (moduleConfig.multiImage)
+                            if (moduleConfig.multiImage && plansOn)
                               HeroActionCard(
                                 index: 3,
                                 icon: Icons.layers_rounded,
@@ -242,7 +242,7 @@ class _HomePageState extends ConsumerState<HomePage> {
                                   '/create-composition',
                                 ),
                               ),
-                            if (moduleConfig.removeBackground)
+                            if (moduleConfig.removeBackground && plansOn)
                               HeroActionCard(
                                 index: 4,
                                 icon: Icons.grid_on_rounded,

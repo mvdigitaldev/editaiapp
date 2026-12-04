@@ -52,3 +52,17 @@ Future<bool> saveRemoteImageToGallery(String url) async {
   }
 }
 
+Future<bool> saveBytesToGallery(Uint8List bytes) async {
+  try {
+    final fileName = 'editai_${DateTime.now().millisecondsSinceEpoch}.jpg';
+    final result = await SaverGallery.saveImage(
+      bytes,
+      fileName: fileName,
+      skipIfExists: false,
+    );
+    return result.isSuccess;
+  } catch (_) {
+    return false;
+  }
+}
+

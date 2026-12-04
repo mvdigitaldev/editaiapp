@@ -47,6 +47,7 @@ Future<void> openAiRoute(
   String route, {
   Object? arguments,
 }) async {
+  if (ref.read(enablePlansProvider).valueOrNull != true) return;
   if (!ref.read(authStateProvider).isAuthenticated) {
     await Navigator.of(context).pushNamed('/account-required');
     return;

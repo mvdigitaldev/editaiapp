@@ -2,6 +2,7 @@ import 'package:cached_network_image/cached_network_image.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../../../../core/providers/enable_plans_provider.dart';
 import '../../../../core/theme/app_colors.dart';
 import '../../../auth/presentation/providers/auth_provider.dart';
 import '../../../../core/theme/app_text_styles.dart';
@@ -329,6 +330,8 @@ class _GalleryPageState extends ConsumerState<GalleryPage> {
             if (widget.showBottomNav)
               AppBottomNav(
                 currentIndex: 1,
+                showPlanTabs:
+                    ref.watch(enablePlansProvider).valueOrNull == true,
                 onTap: (_) {},
               ),
           ],

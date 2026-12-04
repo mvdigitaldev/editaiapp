@@ -11,6 +11,7 @@ class ComparisonSlider extends StatelessWidget {
   final String? afterImageUrl;
   final String? afterAsset;
   final double initialPosition;
+  final double position;
   final BoxFit fit;
 
   const ComparisonSlider({
@@ -22,6 +23,7 @@ class ComparisonSlider extends StatelessWidget {
     this.afterImageUrl,
     this.afterAsset,
     this.initialPosition = 0.5,
+    this.position = 0.5,
     this.fit = BoxFit.contain,
   });
 
@@ -99,6 +101,7 @@ class ComparisonSlider extends StatelessWidget {
           itemTwo: itemTwo,
           itemOneBuilder: fit == BoxFit.contain ? null : (_, __) => fill(itemOne),
           itemTwoBuilder: fit == BoxFit.contain ? null : (_, __) => fill(itemTwo),
+          position: position,
           handlePosition: initialPosition,
           photoRadius: BorderRadius.zero,
           fillHandle: true,

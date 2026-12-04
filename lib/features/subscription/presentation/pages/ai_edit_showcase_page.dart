@@ -296,22 +296,86 @@ class _AspectCompare extends StatefulWidget {
   State<_AspectCompare> createState() => _AspectCompareState();
 }
 
-class _AspectCompareState extends State<_AspectCompare> {
+class _AspectCompareState extends State<_AspectCompare>
+    with SingleTickerProviderStateMixin {
   double? _aspect;
+  bool _showNudge = true;
+  double _position = 0.5;
+  late final AnimationController _demo;
 
   @override
   void initState() {
     super.initState();
+    _demo = AnimationController(
+      vsync: this,
+      duration: const Duration(milliseconds: 4200),
+    );
+    _demo.addListener(() {
+      if (!mounted) return;
+      setState(() => _position = _demoPosition(_demo.value));
+    });
+    _demo.addStatusListener((status) {
+      if (status != AnimationStatus.completed || !mounted) return;
+      setState(() => _showNudge = false);
+    });
     _loadAspect();
+  }
+
+  @override
+  void dispose() {
+    _demo.dispose();
+    super.dispose();
+  }
+
+  /// Meio → depois inteiro → antes inteiro → depois inteiro.
+  double _demoPosition(double t) {
+    const hold = 0.08;
+    const sweep = (1 - hold * 2) / 3;
+    if (t < sweep) {
+      final u = Curves.easeInOut.transform(t / sweep);
+      return 0.5 + (0 - 0.5) * u;
+    }
+    if (t < sweep + hold) return 0;
+    if (t < sweep * 2 + hold) {
+      final u = Curves.easeInOut.transform((t - sweep - hold) / sweep);
+      return u;
+    }
+    if (t < sweep * 2 + hold * 2) return 1;
+    final u = Curves.easeInOut.transform(
+      (t - sweep * 2 - hold * 2) / sweep,
+    );
+    return 1 - u;
+  }
+
+  void _playDemo() {
+    _position = 0.5;
+    _showNudge = true;
+    _demo.forward(from: 0);
+  }
+
+  void _stopDemo() {
+    if (!_demo.isAnimating && !_showNudge) return;
+    _demo.stop();
+    setState(() => _showNudge = false);
   }
 
   @override
   void didUpdateWidget(_AspectCompare oldWidget) {
     super.didUpdateWidget(oldWidget);
     if (oldWidget.beforeAsset != widget.beforeAsset) {
+      _demo.stop();
       _aspect = null;
+      _position = 0.5;
+      _showNudge = true;
       _loadAspect();
     }
+  }
+
+  void _scheduleDemo(String asset) {
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted || asset != widget.beforeAsset) return;
+      _playDemo();
+    });
   }
 
   Future<void> _loadAspect() async {
@@ -330,6 +394,7 @@ class _AspectCompareState extends State<_AspectCompare> {
       },
     );
     stream.addListener(listener);
+    var ready = false;
     try {
       final info = await completer.future;
       if (!mounted || asset != widget.beforeAsset) return;
@@ -337,10 +402,14 @@ class _AspectCompareState extends State<_AspectCompare> {
       final height = info.image.height;
       if (width <= 0 || height <= 0) return;
       setState(() => _aspect = width / height);
+      ready = true;
     } catch (_) {
       if (!mounted || asset != widget.beforeAsset) return;
       setState(() => _aspect = 3 / 4);
+      ready = true;
     }
+    if (!ready || !mounted || asset != widget.beforeAsset) return;
+    _scheduleDemo(asset);
   }
 
   @override
@@ -378,11 +447,17 @@ class _AspectCompareState extends State<_AspectCompare> {
                 child: Stack(
                   fit: StackFit.expand,
                   children: [
-                    ComparisonSlider(
-                      beforeAsset: widget.beforeAsset,
-                      afterAsset: widget.afterAsset,
-                      fit: BoxFit.cover,
+                    Listener(
+                      behavior: HitTestBehavior.translucent,
+                      onPointerDown: (_) => _stopDemo(),
+                      child: ComparisonSlider(
+                        beforeAsset: widget.beforeAsset,
+                        afterAsset: widget.afterAsset,
+                        fit: BoxFit.cover,
+                        position: _position,
+                      ),
                     ),
+                    if (_showNudge && !_demo.isAnimating) const _SliderNudge(),
                     const Positioned(
                       left: 10,
                       top: 10,
@@ -431,36 +506,15 @@ class _ShowcaseFrame extends StatelessWidget {
         ),
         child: Stack(
           children: [
-            Positioned(
-              top: -80,
-              left: -40,
-              right: -40,
-              height: 280,
+            const Positioned.fill(
               child: DecoratedBox(
                 decoration: BoxDecoration(
                   gradient: RadialGradient(
-                    center: Alignment(0, -0.2),
-                    radius: 0.9,
+                    center: Alignment(0, -0.85),
+                    radius: 1.15,
                     colors: [
-                      Color(0xFF1E4E9A),
-                      Color(0x001E4E9A),
-                    ],
-                  ),
-                ),
-              ),
-            ),
-            Positioned(
-              left: 24,
-              right: 24,
-              top: 220,
-              height: 420,
-              child: DecoratedBox(
-                decoration: BoxDecoration(
-                  gradient: RadialGradient(
-                    radius: 0.85,
-                    colors: [
-                      Color(0x66168BFF),
-                      Color(0x00168BFF),
+                      Color(0xFF1A4A96),
+                      Color(0x001A4A96),
                     ],
                   ),
                 ),
@@ -495,6 +549,98 @@ class _TopBar extends StatelessWidget {
             height: 68,
             fit: BoxFit.contain,
           ),
+        ],
+      ),
+    );
+  }
+}
+
+class _SliderNudge extends StatefulWidget {
+  const _SliderNudge();
+
+  @override
+  State<_SliderNudge> createState() => _SliderNudgeState();
+}
+
+class _SliderNudgeState extends State<_SliderNudge>
+    with SingleTickerProviderStateMixin {
+  late final AnimationController _pulse;
+
+  @override
+  void initState() {
+    super.initState();
+    _pulse = AnimationController(
+      vsync: this,
+      duration: const Duration(milliseconds: 1100),
+    )..repeat();
+  }
+
+  @override
+  void dispose() {
+    _pulse.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return IgnorePointer(
+      child: AnimatedBuilder(
+        animation: _pulse,
+        builder: (context, _) {
+          final t = Curves.easeOut.transform(_pulse.value);
+          final travel = 4 + 16 * t;
+          final opacity = (1 - t).clamp(0.0, 1.0);
+          return Stack(
+            alignment: Alignment.center,
+            children: [
+              Transform.translate(
+                offset: Offset(-34 - travel, 0),
+                child: Opacity(
+                  opacity: opacity,
+                  child: const _NudgeChevrons(left: true),
+                ),
+              ),
+              Transform.translate(
+                offset: Offset(34 + travel, 0),
+                child: Opacity(
+                  opacity: opacity,
+                  child: const _NudgeChevrons(left: false),
+                ),
+              ),
+            ],
+          );
+        },
+      ),
+    );
+  }
+}
+
+class _NudgeChevrons extends StatelessWidget {
+  const _NudgeChevrons({required this.left});
+
+  final bool left;
+
+  @override
+  Widget build(BuildContext context) {
+    final icon = left ? Icons.chevron_left : Icons.chevron_right;
+    return SizedBox(
+      width: 46,
+      height: 28,
+      child: Stack(
+        children: [
+          for (var i = 0; i < 3; i++)
+            Positioned(
+              left: left ? i * 10.0 : null,
+              right: left ? null : i * 10.0,
+              child: Icon(
+                icon,
+                size: 28,
+                color: Colors.white,
+                shadows: const [
+                  Shadow(color: Color(0xCC071433), blurRadius: 8),
+                ],
+              ),
+            ),
         ],
       ),
     );

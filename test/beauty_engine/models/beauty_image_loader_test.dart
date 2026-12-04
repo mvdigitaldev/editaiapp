@@ -74,4 +74,24 @@ void main() {
       expect(source.bytes[1], 0x50);
     });
   });
+
+  group('BeautyImageLoader.loadEditorSync', () {
+    test('o preview usa o mesmo teto do ecrã', () {
+      final image = img.Image(width: 2000, height: 1000);
+      img.fill(image, color: img.ColorRgb8(20, 40, 60));
+      final jpeg = Uint8List.fromList(img.encodeJpg(image, quality: 90));
+
+      final loaded = BeautyImageLoader.loadEditorSync((
+        bytes: jpeg,
+        profilePreviewMaxEdge: 720,
+        bodyOnly: false,
+      ));
+
+      expect(loaded.source.width, 2000);
+      expect(loaded.source.height, 1000);
+      expect(loaded.preview.width, 720);
+      expect(loaded.preview.height, 360);
+      expect(loaded.preview.bytes.length, 720 * 360 * 4);
+    });
+  });
 }

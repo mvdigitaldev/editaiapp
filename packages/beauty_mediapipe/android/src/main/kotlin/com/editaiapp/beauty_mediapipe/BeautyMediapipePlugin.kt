@@ -12,6 +12,10 @@ class BeautyMediapipePlugin : FlutterPlugin, MethodCallHandler {
     private var faceBridge: FaceLandmarkerBridge? = null
     private var poseBridge: PoseLandmarkerBridge? = null
     private var segmenterBridge: ImageSegmenterBridge? = null
+    private var segmenterModelPath: String? = null
+    private var facePartsModelPath: String? = null
+    private var personSegmenterDisabled = false
+    private var facePartsSegmenterDisabled = false
     private var exportBackend: BodyReshapeVulkanBackend? = null
     private var skinBackend: SkinRetouchBackend? = null
     private var faceMeshBackend: FaceMeshGlesBackend? = null
@@ -55,29 +59,20 @@ class BeautyMediapipePlugin : FlutterPlugin, MethodCallHandler {
                     result.error("invalid_args", "faceModelPath is required", null)
                     return
                 }
-                try {
+                run(result, "init_failed") {
+                    segmenterBridge?.dispose()
+                    personSegmenterDisabled = false
+                    facePartsSegmenterDisabled = false
+                    segmenterModelPath = segmenterPath
+                    facePartsModelPath = facePartsPath
+                    // Rosto e pose primeiro. O segmenter abre um shader GLES
+                    // mesmo em CPU; no telemóvel esse shader falha e, se
+                    // correr aqui, o detect seguinte devolve zero pontos.
                     faceBridge?.initialize(facePath)
                     if (!posePath.isNullOrBlank()) {
                         poseBridge?.initialize(posePath)
                     }
-                    if (!segmenterPath.isNullOrBlank()) {
-                        segmenterBridge?.initialize(segmenterPath)
-                    }
-                    if (!facePartsPath.isNullOrBlank()) {
-                        // Falha no multiclass não pode derrubar a inicialização:
-                        // a pele cai no fallback geométrico.
-                        try {
-                            segmenterBridge?.initializeFaceParts(facePartsPath)
-                        } catch (e: Throwable) {
-                            android.util.Log.w(
-                                CHANNEL_NAME,
-                                "faceParts segmenter unavailable: ${e.message}",
-                            )
-                        }
-                    }
-                    result.success(null)
-                } catch (e: Throwable) {
-                    result.error("init_failed", e.message ?: e.toString(), null)
+                    null
                 }
             }
 
@@ -95,11 +90,8 @@ class BeautyMediapipePlugin : FlutterPlugin, MethodCallHandler {
                     result.error("invalid_args", "bytes is required", null)
                     return
                 }
-                try {
-                    val mapped = bridge.detectFace(bytes, width, height, rotation)
-                    result.success(mapped)
-                } catch (e: Throwable) {
-                    result.error("detect_failed", e.message ?: e.toString(), null)
+                run(result, "detect_failed") {
+                    bridge.detectFace(bytes, width, height, rotation)
                 }
             }
 
@@ -117,10 +109,8 @@ class BeautyMediapipePlugin : FlutterPlugin, MethodCallHandler {
                     result.error("invalid_args", "bytes is required", null)
                     return
                 }
-                try {
-                    result.success(bridge.detectFaces(bytes, width, height, rotation))
-                } catch (e: Throwable) {
-                    result.error("detect_failed", e.message ?: e.toString(), null)
+                run(result, "detect_failed") {
+                    bridge.detectFaces(bytes, width, height, rotation)
                 }
             }
 
@@ -138,11 +128,8 @@ class BeautyMediapipePlugin : FlutterPlugin, MethodCallHandler {
                     result.error("invalid_args", "bytes is required", null)
                     return
                 }
-                try {
-                    val mapped = bridge.detectPose(bytes, width, height, rotation)
-                    result.success(mapped)
-                } catch (e: Throwable) {
-                    result.error("detect_failed", e.message ?: e.toString(), null)
+                run(result, "detect_failed") {
+                    bridge.detectPose(bytes, width, height, rotation)
                 }
             }
 
@@ -160,11 +147,9 @@ class BeautyMediapipePlugin : FlutterPlugin, MethodCallHandler {
                     result.error("invalid_args", "bytes is required", null)
                     return
                 }
-                try {
-                    val mapped = bridge.detectPersonMask(bytes, width, height, rotation)
-                    result.success(mapped)
-                } catch (e: Throwable) {
-                    result.error("detect_failed", e.message ?: e.toString(), null)
+                run(result, "detect_failed") {
+                    ensurePersonSegmenter()
+                    bridge.detectPersonMask(bytes, width, height, rotation)
                 }
             }
 
@@ -182,10 +167,9 @@ class BeautyMediapipePlugin : FlutterPlugin, MethodCallHandler {
                     result.error("invalid_args", "bytes is required", null)
                     return
                 }
-                try {
-                    result.success(bridge.detectFaceParts(bytes, width, height, rotation))
-                } catch (e: Throwable) {
-                    result.error("detect_failed", e.message ?: e.toString(), null)
+                run(result, "detect_failed") {
+                    ensureFacePartsSegmenter()
+                    bridge.detectFaceParts(bytes, width, height, rotation)
                 }
             }
 
@@ -202,12 +186,14 @@ class BeautyMediapipePlugin : FlutterPlugin, MethodCallHandler {
             }
 
             "probeExportCapabilities" -> {
-                val base = exportBackend?.capabilities()?.toMutableMap() ?: mutableMapOf(
-                    "metal" to false,
-                    "vulkan" to false,
-                    "openGlEs" to false,
-                    "nativeJpegEncode" to false,
-                )
+                val base: MutableMap<String, Any> =
+                    exportBackend?.capabilities()?.toMutableMap()
+                        ?: mutableMapOf(
+                            "metal" to false,
+                            "vulkan" to false,
+                            "openGlEs" to false,
+                            "nativeJpegEncode" to false,
+                        )
                 val skin = skinBackend
                 base["skinRetouch"] = skin?.isAvailable() == true
                 base["skinGpu"] = skin?.isGpuAvailable() == true
@@ -327,6 +313,58 @@ class BeautyMediapipePlugin : FlutterPlugin, MethodCallHandler {
             }
 
             else -> result.notImplemented()
+        }
+    }
+
+    /// A máscara corre depois do rosto e da pose. Se o shader falhar, fica
+    /// desligada: não volta a tentar em cada slider.
+    private fun ensurePersonSegmenter() {
+        if (personSegmenterDisabled) {
+            return
+        }
+        val bridge = segmenterBridge ?: return
+        if (bridge.isPersonReady) {
+            return
+        }
+        val path = segmenterModelPath
+        if (path.isNullOrBlank()) {
+            return
+        }
+        try {
+            bridge.initialize(path)
+        } catch (e: Throwable) {
+            personSegmenterDisabled = true
+            android.util.Log.w(CHANNEL_NAME, "person segmenter unavailable: ${e.message}")
+        }
+    }
+
+    private fun ensureFacePartsSegmenter() {
+        if (facePartsSegmenterDisabled) {
+            return
+        }
+        val bridge = segmenterBridge ?: return
+        if (bridge.isFacePartsReady) {
+            return
+        }
+        val path = facePartsModelPath
+        if (path.isNullOrBlank()) {
+            return
+        }
+        try {
+            bridge.initializeFaceParts(path)
+        } catch (e: Throwable) {
+            facePartsSegmenterDisabled = true
+            android.util.Log.w(CHANNEL_NAME, "faceParts segmenter unavailable: ${e.message}")
+        }
+    }
+
+    /// Corre na thread principal. Fora dela o MediaPipe do telemóvel não
+    /// devolve e a foto fica na espera. A foto já está no ecrã antes disto.
+    private fun run(result: Result, code: String, block: () -> Any?) {
+        try {
+            result.success(block())
+        } catch (e: Throwable) {
+            result.error(code, e.message ?: e.toString(), null)
         }
     }
 

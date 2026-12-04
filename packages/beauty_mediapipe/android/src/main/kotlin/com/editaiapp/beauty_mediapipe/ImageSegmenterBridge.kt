@@ -2,10 +2,10 @@ package com.editaiapp.beauty_mediapipe
 
 import android.content.Context
 import android.util.Log
-import com.google.mediapipe.framework.image.BitmapImageBuilder
 import com.google.mediapipe.framework.image.ByteBufferExtractor
 import com.google.mediapipe.framework.image.MPImage
 import com.google.mediapipe.tasks.core.BaseOptions
+import com.google.mediapipe.tasks.core.Delegate
 import com.google.mediapipe.tasks.vision.core.RunningMode
 import com.google.mediapipe.tasks.vision.imagesegmenter.ImageSegmenter
 import com.google.mediapipe.tasks.vision.imagesegmenter.ImageSegmenterResult
@@ -16,6 +16,12 @@ class ImageSegmenterBridge(private val context: Context) {
     private var imageSegmenter: ImageSegmenter? = null
     private var facePartsSegmenter: ImageSegmenter? = null
 
+    val isPersonReady: Boolean
+        get() = imageSegmenter != null
+
+    val isFacePartsReady: Boolean
+        get() = facePartsSegmenter != null
+
     fun initialize(modelPath: String) {
         imageSegmenter?.close()
         imageSegmenter = null
@@ -24,8 +30,11 @@ class ImageSegmenterBridge(private val context: Context) {
             throw IllegalArgumentException("Model file not found: $modelPath")
         }
 
+        // Sem isto o pós-processamento abre um shader GLES, o glCreateShader
+        // falha e a máscara da pessoa não volta. A cintura fica sem efeito.
         val baseOptions = BaseOptions.builder()
             .setModelAssetPath(modelPath)
+            .setDelegate(Delegate.CPU)
             .build()
 
         val options = ImageSegmenter.ImageSegmenterOptions.builder()
@@ -53,6 +62,7 @@ class ImageSegmenterBridge(private val context: Context) {
             .setBaseOptions(
                 BaseOptions.builder()
                     .setModelAssetPath(modelPath)
+                    .setDelegate(Delegate.CPU)
                     .build(),
             )
             .setRunningMode(RunningMode.IMAGE)
@@ -71,8 +81,8 @@ class ImageSegmenterBridge(private val context: Context) {
     ): Map<String, Any?>? {
         val segmenter = imageSegmenter ?: return null
 
-        val bitmap = ImageBitmapDecoder.decode(imageBytes, width, height, rotation) ?: return null
-        val mpImage = BitmapImageBuilder(bitmap).build()
+        val mpImage = ImageBitmapDecoder.toMpImage(imageBytes, width, height, rotation)
+            ?: return null
 
         return try {
             val result: ImageSegmenterResult = segmenter.segment(mpImage)
@@ -81,9 +91,7 @@ class ImageSegmenterBridge(private val context: Context) {
             Log.e(TAG, "detectPersonMask failed", e)
             null
         } finally {
-            if (!bitmap.isRecycled) {
-                bitmap.recycle()
-            }
+            mpImage.close()
         }
     }
 
@@ -95,8 +103,8 @@ class ImageSegmenterBridge(private val context: Context) {
     ): Map<String, Any?>? {
         val segmenter = facePartsSegmenter ?: return null
 
-        val bitmap = ImageBitmapDecoder.decode(imageBytes, width, height, rotation) ?: return null
-        val mpImage = BitmapImageBuilder(bitmap).build()
+        val mpImage = ImageBitmapDecoder.toMpImage(imageBytes, width, height, rotation)
+            ?: return null
 
         return try {
             mapCategoryMask(segmenter.segment(mpImage))
@@ -104,9 +112,7 @@ class ImageSegmenterBridge(private val context: Context) {
             Log.e(TAG, "detectFaceParts failed", e)
             null
         } finally {
-            if (!bitmap.isRecycled) {
-                bitmap.recycle()
-            }
+            mpImage.close()
         }
     }
 

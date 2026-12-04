@@ -3,9 +3,45 @@ package com.editaiapp.beauty_mediapipe
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.graphics.Matrix
+import com.google.mediapipe.framework.image.ByteBufferImageBuilder
+import com.google.mediapipe.framework.image.MPImage
+import java.nio.ByteBuffer
+import java.nio.ByteOrder
 
-/** Decodifica JPEG/PNG ou buffer RGBA bruto (width×height×4) para Bitmap. */
+/**
+ * Decodifica JPEG/PNG ou buffer RGBA bruto (width×height×4) para [MPImage].
+ *
+ * O [com.google.mediapipe.framework.image.BitmapImageBuilder] lê
+ * `Bitmap.mNativePtr`. Num APK release com targetSdk 36 esse campo é negado,
+ * o detect devolve zero pontos e o slider não mexe a foto. O buffer directo
+ * entra pela API pública.
+ */
 object ImageBitmapDecoder {
+    fun toMpImage(
+        imageBytes: ByteArray,
+        width: Int,
+        height: Int,
+        rotation: Int,
+    ): MPImage? {
+        val rgbaSize = width * height * 4
+        if (width > 0 &&
+            height > 0 &&
+            imageBytes.size == rgbaSize &&
+            rotation % 360 == 0
+        ) {
+            return rgbaDirect(imageBytes, width, height)
+        }
+
+        val bitmap = decode(imageBytes, width, height, rotation) ?: return null
+        return try {
+            bitmapToMpImage(bitmap)
+        } finally {
+            if (!bitmap.isRecycled) {
+                bitmap.recycle()
+            }
+        }
+    }
+
     fun decode(
         imageBytes: ByteArray,
         width: Int,
@@ -17,6 +53,39 @@ object ImageBitmapDecoder {
             return rotate(rgbaToBitmap(imageBytes, width, height), rotation)
         }
         return decodeEncoded(imageBytes, rotation)
+    }
+
+    private fun rgbaDirect(rgba: ByteArray, width: Int, height: Int): MPImage {
+        val buffer = ByteBuffer.allocateDirect(rgba.size).order(ByteOrder.nativeOrder())
+        buffer.put(rgba)
+        buffer.rewind()
+        return ByteBufferImageBuilder(
+            buffer,
+            width,
+            height,
+            MPImage.IMAGE_FORMAT_RGBA,
+        ).build()
+    }
+
+    private fun bitmapToMpImage(bitmap: Bitmap): MPImage {
+        val width = bitmap.width
+        val height = bitmap.height
+        val pixels = IntArray(width * height)
+        bitmap.getPixels(pixels, 0, width, 0, 0, width, height)
+        val buffer = ByteBuffer.allocateDirect(pixels.size * 4).order(ByteOrder.nativeOrder())
+        for (pixel in pixels) {
+            buffer.put((pixel shr 16 and 0xFF).toByte())
+            buffer.put((pixel shr 8 and 0xFF).toByte())
+            buffer.put((pixel and 0xFF).toByte())
+            buffer.put((pixel ushr 24 and 0xFF).toByte())
+        }
+        buffer.rewind()
+        return ByteBufferImageBuilder(
+            buffer,
+            width,
+            height,
+            MPImage.IMAGE_FORMAT_RGBA,
+        ).build()
     }
 
     private fun rgbaToBitmap(imageBytes: ByteArray, width: Int, height: Int): Bitmap {

@@ -1,10 +1,9 @@
 package com.editaiapp.beauty_mediapipe
 
 import android.content.Context
-import android.graphics.Bitmap
 import android.util.Log
-import com.google.mediapipe.framework.image.BitmapImageBuilder
 import com.google.mediapipe.tasks.core.BaseOptions
+import com.google.mediapipe.tasks.core.Delegate
 import com.google.mediapipe.tasks.vision.core.RunningMode
 import com.google.mediapipe.tasks.vision.poselandmarker.PoseLandmarker
 import com.google.mediapipe.tasks.vision.poselandmarker.PoseLandmarkerResult
@@ -22,6 +21,7 @@ class PoseLandmarkerBridge(private val context: Context) {
 
         val baseOptions = BaseOptions.builder()
             .setModelAssetPath(modelPath)
+            .setDelegate(Delegate.CPU)
             .build()
 
         val options = PoseLandmarker.PoseLandmarkerOptions.builder()
@@ -39,8 +39,8 @@ class PoseLandmarkerBridge(private val context: Context) {
     fun detectPose(imageBytes: ByteArray, width: Int, height: Int, rotation: Int): Map<String, Any?>? {
         val landmarker = poseLandmarker ?: return null
 
-        val bitmap = ImageBitmapDecoder.decode(imageBytes, width, height, rotation) ?: return null
-        val mpImage = BitmapImageBuilder(bitmap).build()
+        val mpImage = ImageBitmapDecoder.toMpImage(imageBytes, width, height, rotation)
+            ?: return null
 
         return try {
             val result: PoseLandmarkerResult = landmarker.detect(mpImage)
@@ -49,9 +49,7 @@ class PoseLandmarkerBridge(private val context: Context) {
             Log.e(TAG, "detectPose failed", e)
             null
         } finally {
-            if (!bitmap.isRecycled) {
-                bitmap.recycle()
-            }
+            mpImage.close()
         }
     }
 

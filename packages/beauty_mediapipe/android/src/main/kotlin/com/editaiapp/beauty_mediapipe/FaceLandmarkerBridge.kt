@@ -1,15 +1,13 @@
 package com.editaiapp.beauty_mediapipe
 
 import android.content.Context
-import android.graphics.Bitmap
-import android.util.Log
-import com.google.mediapipe.framework.image.BitmapImageBuilder
+import java.io.File
 import com.google.mediapipe.tasks.core.BaseOptions
+import com.google.mediapipe.tasks.core.Delegate
 import com.google.mediapipe.tasks.vision.core.RunningMode
 import com.google.mediapipe.tasks.vision.facelandmarker.FaceLandmarker
 import com.google.mediapipe.tasks.vision.facelandmarker.FaceLandmarkerResult
 import com.google.mediapipe.tasks.components.containers.NormalizedLandmark
-import java.io.File
 
 class FaceLandmarkerBridge(private val context: Context) {
     private var faceLandmarker: FaceLandmarker? = null
@@ -21,8 +19,11 @@ class FaceLandmarkerBridge(private val context: Context) {
             throw IllegalArgumentException("Model file not found: $modelPath")
         }
 
+        // CPU: o caminho de GPU rebenta o shader no Android (emulador e
+        // vários telemóveis) e o detect devolve zero caras. O iOS não passa aqui.
         val baseOptions = BaseOptions.builder()
             .setModelAssetPath(modelPath)
+            .setDelegate(Delegate.CPU)
             .build()
 
         val options = FaceLandmarker.FaceLandmarkerOptions.builder()
@@ -48,19 +49,16 @@ class FaceLandmarkerBridge(private val context: Context) {
     fun detectFaces(imageBytes: ByteArray, width: Int, height: Int, rotation: Int): List<Map<String, Any?>> {
         val landmarker = faceLandmarker ?: return emptyList()
 
-        val bitmap = ImageBitmapDecoder.decode(imageBytes, width, height, rotation) ?: return emptyList()
-        val mpImage = BitmapImageBuilder(bitmap).build()
+        val mpImage = ImageBitmapDecoder.toMpImage(imageBytes, width, height, rotation)
+            ?: return emptyList()
 
         return try {
             val result: FaceLandmarkerResult = landmarker.detect(mpImage)
             mapAllResults(result)
-        } catch (e: Exception) {
-            Log.e(TAG, "detectFaces failed", e)
+        } catch (_: Exception) {
             emptyList()
         } finally {
-            if (!bitmap.isRecycled) {
-                bitmap.recycle()
-            }
+            mpImage.close()
         }
     }
 
@@ -130,7 +128,6 @@ class FaceLandmarkerBridge(private val context: Context) {
     }
 
     companion object {
-        private const val TAG = "FaceLandmarkerBridge"
         const val MAX_FACES = 5
     }
 }

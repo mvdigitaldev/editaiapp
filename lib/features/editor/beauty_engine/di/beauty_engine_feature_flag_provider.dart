@@ -7,6 +7,7 @@ import 'package:uuid/uuid.dart';
 import '../../../auth/presentation/providers/auth_provider.dart';
 import '../../../profile/data/datasources/app_settings_datasource.dart';
 import '../config/beauty_engine_rollout.dart';
+import '../config/face_warp_v3_rollout.dart';
 
 const _marketplacePublishAdminOnlyKey = 'beauty_marketplace_publish_admin_only';
 
@@ -30,8 +31,12 @@ final beautyEngineRemoteConfigProvider =
 });
 
 /// `true` quando o usuário atual (ou anon id) está no rollout.
+///
+/// Em pré-produção o release abre o editor sem ler `app_settings`. Essa
+/// leitura, quando falha, deixa o telemóvel no ecrã «Não foi possível
+/// verificar». Com `preProductionForceFull` a `false`, a leitura volta a valer.
 final beautyEngineEnabledProvider = FutureProvider<bool>((ref) async {
-  if (kDebugMode) {
+  if (kDebugMode || FaceWarpV3Rollout.preProductionForceFull) {
     return true;
   }
 

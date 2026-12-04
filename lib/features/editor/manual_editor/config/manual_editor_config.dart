@@ -130,6 +130,36 @@ ProImageEditorConfigs buildManualEditorConfigs({
     emojiEditor: const EmojiEditorConfigs(enabled: false),
     tuneEditor: TuneEditorConfigs(
       enabled: true,
+      widgets: TuneEditorWidgets(
+        slider: (editorState, rebuildStream, value, onChanged, onChangeEnd) {
+          final item =
+              editorState.tuneAdjustmentList[editorState.selectedIndex];
+          return ReactiveWidget(
+            stream: rebuildStream,
+            builder: (_) => _StableTuneSlider(
+              key: ValueKey(item.id),
+              value: value,
+              min: item.min,
+              max: item.max,
+              divisions: item.divisions,
+              onChanged: (next) => onChanged(next),
+              onChangeEnd: (next) => onChangeEnd(next),
+            ),
+          );
+        },
+        bodyItems: (editor, stream) {
+          return [
+            ReactiveWidget(
+              stream: stream,
+              builder: (_) => Positioned(
+                right: 12,
+                bottom: 12,
+                child: _TuneOriginalHold(editor: editor),
+              ),
+            ),
+          ];
+        },
+      ),
       style: const TuneEditorStyle(
         appBarBackground: AppColors.backgroundDarkSecondary,
         appBarColor: AppColors.textLight,
@@ -225,7 +255,7 @@ ProImageEditorConfigs buildManualEditorConfigs({
           filterKey,
         ) {
           final label = filterPresetDisplayLabel(filter.name);
-          return GestureDetector(
+          return _FilterTap(
             key: filterKey,
             onTap: onSelectFilter,
             child: Column(
@@ -271,4 +301,167 @@ ProImageEditorConfigs buildManualEditorConfigs({
       ),
     ),
   );
+}
+
+/// O slider do pacote reescreve o valor a cada rebuild. No Android o segundo
+/// arrasto volta para o primeiro ponto. Enquanto o dedo está em baixo, o
+/// valor do gesto manda.
+class _StableTuneSlider extends StatefulWidget {
+  const _StableTuneSlider({
+    super.key,
+    required this.value,
+    required this.min,
+    required this.max,
+    required this.divisions,
+    required this.onChanged,
+    required this.onChangeEnd,
+  });
+
+  final double value;
+  final double min;
+  final double max;
+  final int? divisions;
+  final ValueChanged<double> onChanged;
+  final ValueChanged<double> onChangeEnd;
+
+  @override
+  State<_StableTuneSlider> createState() => _StableTuneSliderState();
+}
+
+class _StableTuneSliderState extends State<_StableTuneSlider> {
+  late double _value;
+  var _dragging = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _value = widget.value.clamp(widget.min, widget.max);
+  }
+
+  @override
+  void didUpdateWidget(covariant _StableTuneSlider oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    final next = widget.value.clamp(widget.min, widget.max);
+    if (!_dragging && next != _value) {
+      _value = next;
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Slider(
+      min: widget.min,
+      max: widget.max,
+      divisions: widget.divisions,
+      value: _value.clamp(widget.min, widget.max),
+      onChangeStart: (_) => _dragging = true,
+      onChanged: (next) {
+        setState(() => _value = next);
+        widget.onChanged(next);
+      },
+      onChangeEnd: (next) {
+        _dragging = false;
+        setState(() => _value = next);
+        widget.onChangeEnd(next);
+      },
+    );
+  }
+}
+
+/// Segurar mostra a foto sem os ajustes. Soltar devolve o slider.
+class _TuneOriginalHold extends StatefulWidget {
+  const _TuneOriginalHold({required this.editor});
+
+  final TuneEditorState editor;
+
+  @override
+  State<_TuneOriginalHold> createState() => _TuneOriginalHoldState();
+}
+
+class _TuneOriginalHoldState extends State<_TuneOriginalHold> {
+  List<TuneAdjustmentMatrix>? _saved;
+
+  void _setHeld(bool held) {
+    final editor = widget.editor;
+    if (held) {
+      if (_saved != null) {
+        return;
+      }
+      _saved = editor.tuneAdjustmentMatrix.map((item) => item.copy()).toList();
+      editor.tuneAdjustmentMatrix = <TuneAdjustmentMatrix>[];
+      editor.uiStream.add(null);
+      return;
+    }
+    final saved = _saved;
+    _saved = null;
+    if (saved == null) {
+      return;
+    }
+    editor.tuneAdjustmentMatrix = saved;
+    editor.uiStream.add(null);
+  }
+
+  @override
+  void dispose() {
+    if (_saved != null) {
+      _setHeld(false);
+    }
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Semantics(
+      button: true,
+      label: 'Segure para ver a original',
+      child: Listener(
+        behavior: HitTestBehavior.opaque,
+        onPointerDown: (_) => _setHeld(true),
+        onPointerUp: (_) => _setHeld(false),
+        onPointerCancel: (_) => _setHeld(false),
+        child: Container(
+          width: 44,
+          height: 44,
+          decoration: BoxDecoration(
+            color: Colors.black.withValues(alpha: 0.45),
+            borderRadius: BorderRadius.circular(8),
+          ),
+          child: const Icon(Icons.compare, color: Colors.white, size: 22),
+        ),
+      ),
+    );
+  }
+}
+
+/// Toque no filtro sem entrar na arena do scroll horizontal. No Android o
+/// scroll ganhava o gesto e «Original» não selecionava.
+class _FilterTap extends StatefulWidget {
+  const _FilterTap({super.key, required this.onTap, required this.child});
+
+  final VoidCallback onTap;
+  final Widget child;
+
+  @override
+  State<_FilterTap> createState() => _FilterTapState();
+}
+
+class _FilterTapState extends State<_FilterTap> {
+  Offset? _down;
+
+  @override
+  Widget build(BuildContext context) {
+    return Listener(
+      behavior: HitTestBehavior.opaque,
+      onPointerDown: (event) => _down = event.position,
+      onPointerUp: (event) {
+        final down = _down;
+        _down = null;
+        if (down != null && (event.position - down).distance < 18) {
+          widget.onTap();
+        }
+      },
+      onPointerCancel: (_) => _down = null,
+      child: widget.child,
+    );
+  }
 }

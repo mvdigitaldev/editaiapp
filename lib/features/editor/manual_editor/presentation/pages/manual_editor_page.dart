@@ -7,7 +7,9 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:pro_image_editor/pro_image_editor.dart';
 import 'package:uuid/uuid.dart';
 
+import '../../../../../core/providers/enable_plans_provider.dart';
 import '../../../../../core/theme/app_colors.dart';
+import '../../../../../core/utils/image_save_utils.dart';
 import '../../../../auth/presentation/account_required_page.dart';
 import '../../../../auth/presentation/providers/auth_provider.dart';
 import '../../../presentation/utils/edit_submission_helpers.dart';
@@ -41,10 +43,15 @@ class _ManualEditorPageState extends ConsumerState<ManualEditorPage> {
   Future<void> _handleEditingComplete(Uint8List editedBytes) async {
     if (_isSaving) return;
     if (!ref.read(authStateProvider).isAuthenticated) {
-      await Navigator.of(context).pushNamed(
-        '/account-required',
-        arguments: const AccountRequiredArgs(forSave: true),
-      );
+      final plansOn = ref.read(enablePlansProvider).valueOrNull == true;
+      if (plansOn) {
+        await Navigator.of(context).pushNamed(
+          '/account-required',
+          arguments: const AccountRequiredArgs(forSave: true),
+        );
+        return;
+      }
+      await _saveToDeviceGallery(editedBytes);
       return;
     }
     setState(() => _isSaving = true);
@@ -102,6 +109,42 @@ class _ManualEditorPageState extends ConsumerState<ManualEditorPage> {
 
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(content: Text(message)),
+      );
+    }
+  }
+
+  Future<void> _saveToDeviceGallery(Uint8List editedBytes) async {
+    setState(() => _isSaving = true);
+    try {
+      var outputBytes = editedBytes;
+      final selected = _selectedEditAiPreset;
+      if (selected != null && selected.needsFullGradeExport) {
+        final engine = ref.read(filterGradeEngineProvider);
+        outputBytes = await engine.applyPresetForManualEditorExport(
+          imageBytes: editedBytes,
+          preset: selected,
+          quality: 92,
+        );
+      }
+      final saved = await saveBytesToGallery(outputBytes);
+      if (!mounted) return;
+      setState(() => _isSaving = false);
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(
+            saved
+                ? 'Foto guardada na galeria'
+                : 'Não foi possível salvar a edição. Tente novamente.',
+          ),
+        ),
+      );
+    } catch (_) {
+      if (!mounted) return;
+      setState(() => _isSaving = false);
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text('Não foi possível salvar a edição. Tente novamente.'),
+        ),
       );
     }
   }

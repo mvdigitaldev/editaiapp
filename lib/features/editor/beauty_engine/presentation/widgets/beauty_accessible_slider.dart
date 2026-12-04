@@ -5,7 +5,7 @@ import 'package:flutter/material.dart';
 import '../../../../../core/theme/app_colors.dart';
 
 /// Slider com rótulo, valor visível e semântica para leitor de tela (Sprint 26).
-class BeautyAccessibleSlider extends StatelessWidget {
+class BeautyAccessibleSlider extends StatefulWidget {
   const BeautyAccessibleSlider({
     super.key,
     required this.label,
@@ -46,7 +46,34 @@ class BeautyAccessibleSlider extends StatelessWidget {
   static const _thumbPad = 24.0;
   static const _numberSlot = 16.0;
 
+  @override
+  State<BeautyAccessibleSlider> createState() => _BeautyAccessibleSliderState();
+}
+
+class _BeautyAccessibleSliderState extends State<BeautyAccessibleSlider> {
+  late double _value;
+  var _dragging = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _value = widget.value.clamp(widget.min, widget.max);
+  }
+
+  @override
+  void didUpdateWidget(covariant BeautyAccessibleSlider oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    final next = widget.value.clamp(widget.min, widget.max);
+    // No Android um rebuild do preview no meio do arrasto devolve o valor
+    // anterior e o polegar salta. Enquanto o dedo está em baixo, vale o gesto.
+    if (!_dragging && next != _value) {
+      _value = next;
+    }
+  }
+
   int _percent(double raw) {
+    final min = widget.min;
+    final max = widget.max;
     if (min < 0 && max > 0) {
       final span = math.max(min.abs(), max.abs());
       return (raw / span * 100).round();
@@ -55,22 +82,29 @@ class BeautyAccessibleSlider extends StatelessWidget {
   }
 
   String _formatValue(double raw) {
-    if (valueFormatter != null) {
-      return valueFormatter!(raw);
+    if (widget.valueFormatter != null) {
+      return widget.valueFormatter!(raw);
     }
     return '${_percent(raw)}%';
   }
 
   String _formatNumber(double raw) {
-    if (valueFormatter != null) {
-      return valueFormatter!(raw);
+    if (widget.valueFormatter != null) {
+      return widget.valueFormatter!(raw);
     }
     return '${_percent(raw)}';
   }
 
   @override
   Widget build(BuildContext context) {
-    final clamped = value.clamp(min, max);
+    final min = widget.min;
+    final max = widget.max;
+    final label = widget.label;
+    final enabled = widget.enabled;
+    final trailing = widget.trailing;
+    final bipolar = widget.bipolar;
+    final divisions = widget.divisions;
+    final clamped = _value.clamp(min, max);
     final display = _formatValue(clamped);
     final number = _formatNumber(clamped);
     final theme = Theme.of(context);
@@ -93,19 +127,21 @@ class BeautyAccessibleSlider extends StatelessWidget {
                   style: const TextStyle(fontWeight: FontWeight.w500),
                 ),
               ),
-              if (trailing != null) trailing!,
+              if (trailing != null) trailing,
             ],
           ),
         ),
         SizedBox(
-          height: 48 + _numberSlot,
+          height: 48 + BeautyAccessibleSlider._numberSlot,
           child: LayoutBuilder(
             builder: (context, constraints) {
               final span = max - min;
               final t = span.abs() < 1e-9 ? 0.0 : (clamped - min) / span;
-              final trackWidth =
-                  math.max(0.0, constraints.maxWidth - 2 * _thumbPad);
-              final thumbX = _thumbPad + t * trackWidth;
+              final trackWidth = math.max(
+                0.0,
+                constraints.maxWidth - 2 * BeautyAccessibleSlider._thumbPad,
+              );
+              final thumbX = BeautyAccessibleSlider._thumbPad + t * trackWidth;
               const numberWidth = 36.0;
               final numberLeft = (thumbX - numberWidth / 2)
                   .clamp(
@@ -120,7 +156,7 @@ class BeautyAccessibleSlider extends StatelessWidget {
                     left: numberLeft,
                     top: 0,
                     width: numberWidth,
-                    height: _numberSlot,
+                    height: BeautyAccessibleSlider._numberSlot,
                     child: Text(
                       number,
                       textAlign: TextAlign.center,
@@ -133,7 +169,7 @@ class BeautyAccessibleSlider extends StatelessWidget {
                     ),
                   ),
                   Positioned.fill(
-                    top: _numberSlot,
+                    top: BeautyAccessibleSlider._numberSlot,
                     child: SliderTheme(
                       data: SliderTheme.of(context).copyWith(
                         overlayShape:
@@ -156,9 +192,25 @@ class BeautyAccessibleSlider extends StatelessWidget {
                         min: min,
                         max: max,
                         divisions: divisions,
-                        onChanged: enabled ? onChanged : null,
-                        onChangeStart: enabled ? onChangeStart : null,
-                        onChangeEnd: enabled ? onChangeEnd : null,
+                        onChanged: enabled
+                            ? (next) {
+                                setState(() => _value = next);
+                                widget.onChanged?.call(next);
+                              }
+                            : null,
+                        onChangeStart: enabled
+                            ? (next) {
+                                _dragging = true;
+                                widget.onChangeStart?.call(next);
+                              }
+                            : null,
+                        onChangeEnd: enabled
+                            ? (next) {
+                                _dragging = false;
+                                setState(() => _value = next);
+                                widget.onChangeEnd?.call(next);
+                              }
+                            : null,
                         semanticFormatterCallback: (raw) =>
                             '$label, ${_formatValue(raw)}',
                       ),

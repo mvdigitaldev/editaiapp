@@ -5,6 +5,7 @@ import 'package:image/image.dart' as img;
 
 import '../performance/adaptive_preview_policy.dart';
 import 'image_source.dart';
+import 'image_source_rgba.dart';
 
 /// Normaliza uma foto na ENTRADA do Beauty Engine (1× por foto):
 ///
@@ -24,6 +25,38 @@ abstract final class BeautyImageLoader {
   /// porque bake+re-encode de uma foto de 12MP leva ~1s em Dart puro.
   static Future<ImageSource> load(Uint8List bytes) {
     return compute(normalizeSync, bytes);
+  }
+
+  /// Normaliza e gera o preview RGBA no mesmo isolate. O downscale na
+  /// isolate da interface prende o ecrã no Android real.
+  static Future<({ImageSource source, ImageSource preview})> loadEditor({
+    required Uint8List bytes,
+    required int profilePreviewMaxEdge,
+    required bool bodyOnly,
+  }) {
+    return compute(loadEditorSync, (
+      bytes: bytes,
+      profilePreviewMaxEdge: profilePreviewMaxEdge,
+      bodyOnly: bodyOnly,
+    ));
+  }
+
+  @visibleForTesting
+  static ({ImageSource source, ImageSource preview}) loadEditorSync(
+    ({Uint8List bytes, int profilePreviewMaxEdge, bool bodyOnly}) args,
+  ) {
+    final source = normalizeSync(args.bytes);
+    final base = args.bodyOnly
+        ? AdaptivePreviewPolicy.maxEdgeForBodyWarpPreview(source)
+        : AdaptivePreviewPolicy.maxEdgeForSource(source);
+    final previewMaxEdge = math.min(base, args.profilePreviewMaxEdge);
+    return (
+      source: source,
+      preview: ImageSourceRgba.downscaleForPreview(
+        source,
+        maxEdge: previewMaxEdge,
+      ),
+    );
   }
 
   @visibleForTesting

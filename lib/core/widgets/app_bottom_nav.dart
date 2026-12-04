@@ -4,14 +4,17 @@ import '../theme/app_text_styles.dart';
 
 /// Bottom navigation com 5 itens, mesma distância entre si:
 /// 0: Painel, 1: Galeria, 2: Editor (central, borda superior vazada), 3: Modelos, 4: Perfil.
+/// Com [showPlanTabs] falso ficam Galeria, Editor e Perfil. Os índices não mudam.
 class AppBottomNav extends StatelessWidget {
   final int currentIndex;
   final Function(int) onTap;
+  final bool showPlanTabs;
 
   const AppBottomNav({
     super.key,
     required this.currentIndex,
     required this.onTap,
+    this.showPlanTabs = true,
   });
 
   static const int indexGallery = 1;
@@ -52,14 +55,15 @@ class AppBottomNav extends StatelessWidget {
               ),
               child: Row(
                 children: [
-                  Expanded(
-                    child: _NavItem(
-                      icon: Icons.dashboard_outlined,
-                      label: 'Painel',
-                      isSelected: currentIndex == 0,
-                      onTap: () => onTap(0),
+                  if (showPlanTabs)
+                    Expanded(
+                      child: _NavItem(
+                        icon: Icons.dashboard_outlined,
+                        label: 'Painel',
+                        isSelected: currentIndex == 0,
+                        onTap: () => onTap(0),
+                      ),
                     ),
-                  ),
                   Expanded(
                     child: _NavItem(
                       icon: Icons.photo_library_outlined,
@@ -89,14 +93,15 @@ class AppBottomNav extends StatelessWidget {
                       ],
                     ),
                   ),
-                  Expanded(
-                    child: _NavItem(
-                      icon: Icons.apps_outlined,
-                      label: 'Modelos',
-                      isSelected: currentIndex == 3,
-                      onTap: () => onTap(3),
+                  if (showPlanTabs)
+                    Expanded(
+                      child: _NavItem(
+                        icon: Icons.apps_outlined,
+                        label: 'Modelos',
+                        isSelected: currentIndex == 3,
+                        onTap: () => onTap(3),
+                      ),
                     ),
-                  ),
                   Expanded(
                     child: _NavItem(
                       icon: Icons.person,

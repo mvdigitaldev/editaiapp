@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../../../core/navigation/shell_tab.dart';
+import '../../../../core/providers/enable_plans_provider.dart';
 import '../../../../core/widgets/app_bottom_nav.dart';
 import '../../../../core/widgets/app_update_gate.dart';
 import 'home_page.dart';
@@ -35,8 +36,13 @@ class _MainShellPageState extends ConsumerState<MainShellPage> {
   @override
   Widget build(BuildContext context) {
     final authState = ref.watch(authStateProvider);
+    final plansOn = ref.watch(enablePlansProvider).valueOrNull == true;
+    if (!plansOn && (_currentIndex == 0 || _currentIndex == 3)) {
+      _currentIndex = AppBottomNav.indexEditor;
+    }
     final requestedTab = ref.watch(shellTabIndexProvider);
-    if (requestedTab != null) {
+    final tabAllowed = plansOn || (requestedTab != 0 && requestedTab != 3);
+    if (requestedTab != null && tabAllowed) {
       _currentIndex = requestedTab;
       WidgetsBinding.instance.addPostFrameCallback((_) {
         if (!mounted) return;
@@ -55,6 +61,7 @@ class _MainShellPageState extends ConsumerState<MainShellPage> {
 
     final navBar = AppBottomNav(
       currentIndex: _currentIndex,
+      showPlanTabs: plansOn,
       onTap: (index) {
         setState(() {
           _currentIndex = index;

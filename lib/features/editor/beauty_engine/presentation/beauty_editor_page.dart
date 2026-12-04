@@ -10,8 +10,10 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:image_picker/image_picker.dart' as image_picker;
 import 'package:uuid/uuid.dart';
 
+import '../../../../core/providers/enable_plans_provider.dart';
 import '../../../../core/theme/app_colors.dart';
 import '../../../../core/theme/brand_visual.dart';
+import '../../../../core/utils/image_save_utils.dart';
 import '../../../../core/widgets/brand_blue_wash.dart';
 import '../../../../core/widgets/photo_pick_card.dart';
 import '../../../auth/presentation/account_required_page.dart';
@@ -40,7 +42,6 @@ import '../models/image_source_rgba.dart';
 import '../models/multi_face_detection.dart';
 import '../models/pose_result.dart';
 import '../models/processing_pipeline.dart';
-import '../performance/adaptive_preview_policy.dart';
 import '../performance/device_capability.dart';
 import '../segment/person_mask.dart';
 import '../rendering/preview_image_decoder.dart';
@@ -87,16 +88,19 @@ class _BeautyEditorPageState extends ConsumerState<BeautyEditorPage> {
   PoseResult? _cachedPose;
   PersonMask? _cachedPersonMask;
   bool _landmarksReady = false;
+  bool _recognitionNoticeShown = false;
   String? _bodyNotice;
   Timer? _bodyNoticeTimer;
   bool _processing = false;
+  bool _loadingPhoto = false;
   bool _saving = false;
-  bool _showOriginal = false;
+  final ValueNotifier<bool> _compareHold = ValueNotifier(false);
   bool _compareHeld = false;
   bool _linkEyes = true;
   int? _lastApplyMs;
   String? _debugActiveToolKey;
   DeviceCapabilityProfile? _deviceProfile;
+  BeautyEngineController? _engine;
   WarpPlan? _lastBodyWarpPlan;
   bool _prewarmed = false;
   bool _previewQueued = false;
@@ -117,6 +121,7 @@ class _BeautyEditorPageState extends ConsumerState<BeautyEditorPage> {
   @override
   void initState() {
     super.initState();
+    _engine = ref.read(beautyEngineControllerProvider);
     WidgetsBinding.instance.addPostFrameCallback((_) {
       unawaited(_prewarmShaders());
       unawaited(_resolveDeviceCapability());
@@ -151,10 +156,13 @@ class _BeautyEditorPageState extends ConsumerState<BeautyEditorPage> {
   @override
   void dispose() {
     _bodyNoticeTimer?.cancel();
-    ref.read(beautyEngineControllerProvider).clearDragGpuPreview();
+    // Sem ref: se o ecrã fecha no meio do reconhecimento, o elemento já
+    // foi descartado e ref.read rebenta a árvore.
+    _engine?.clearDragGpuPreview();
     _previewImage?.dispose();
     _originalPreviewImage?.dispose();
     _viewerTransform.dispose();
+    _compareHold.dispose();
     super.dispose();
   }
 
@@ -172,11 +180,11 @@ class _BeautyEditorPageState extends ConsumerState<BeautyEditorPage> {
   /// Dispô-la dentro do setState rebenta o unmount no iOS e desloca a vista.
   void _adoptPreviewImage(ui.Image image) {
     final previous = _previewImage;
+    if (!_compareHeld && _compareHold.value) {
+      _compareHold.value = false;
+    }
     setState(() {
       _previewImage = image;
-      if (!_compareHeld) {
-        _showOriginal = false;
-      }
     });
     if (previous != null && !identical(previous, image)) {
       WidgetsBinding.instance.addPostFrameCallback((_) {
@@ -246,30 +254,60 @@ class _BeautyEditorPageState extends ConsumerState<BeautyEditorPage> {
       widget.bodyOnly ? _v2BodyLabAssets : _v2FaceLabAssets;
 
   Future<void> _pickImage() async {
+    if (_loadingPhoto) {
+      return;
+    }
     final picker = image_picker.ImagePicker();
     final file =
         await picker.pickImage(source: image_picker.ImageSource.gallery);
-    if (file == null) {
+    if (file == null || !mounted) {
       return;
     }
-    await _applyLoadedBytes(await file.readAsBytes(), path: file.path);
+    setState(() => _loadingPhoto = true);
+    try {
+      await _applyLoadedBytes(await file.readAsBytes(), path: file.path);
+    } catch (error) {
+      if (!mounted) {
+        return;
+      }
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text(_friendlyError(error))),
+      );
+    } finally {
+      if (mounted && _loadingPhoto) {
+        setState(() => _loadingPhoto = false);
+      }
+    }
   }
 
   Future<void> _loadV2LabPhoto(String id) async {
+    if (_loadingPhoto) {
+      return;
+    }
     final asset = _labAssets[id];
     if (asset == null) {
       return;
     }
-    final data = await rootBundle.load(asset);
-    await _applyLoadedBytes(data.buffer.asUint8List(), path: asset);
+    setState(() => _loadingPhoto = true);
+    try {
+      final data = await rootBundle.load(asset);
+      await _applyLoadedBytes(data.buffer.asUint8List(), path: asset);
+    } catch (error) {
+      if (!mounted) {
+        return;
+      }
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text(_friendlyError(error))),
+      );
+    } finally {
+      if (mounted && _loadingPhoto) {
+        setState(() => _loadingPhoto = false);
+      }
+    }
   }
 
   Future<void> _applyLoadedBytes(Uint8List bytes,
       {required String path}) async {
-    // Normaliza EXIF/orientação e aplica o teto de resolução de entrada em
-    // isolate — garante que UI, pipeline e detecção vejam os mesmos pixels.
-    final source = await BeautyImageLoader.load(bytes);
-
     final profile = _deviceProfile ??
         await ref.read(deviceCapabilityManagerProvider).resolve();
     _deviceProfile ??= profile;
@@ -277,21 +315,20 @@ class _BeautyEditorPageState extends ConsumerState<BeautyEditorPage> {
       ..deviceProfile = profile
       ..clearDragGpuPreview();
 
-    final previewMaxEdge = widget.bodyOnly
-        ? AdaptivePreviewPolicy.maxEdgeForBodyWarpPreviewWithProfile(
-            source,
-            profile,
-          )
-        : AdaptivePreviewPolicy.maxEdgeForSourceWithProfile(source, profile);
-
-    final previewSource = ImageSourceRgba.downscaleForPreview(
-      source,
-      maxEdge: previewMaxEdge,
+    // Normalização, RGBA e downscale no isolate. Na isolate da interface
+    // isto prende o ecrã no Android real antes de a foto aparecer.
+    final loaded = await BeautyImageLoader.loadEditor(
+      bytes: bytes,
+      profilePreviewMaxEdge: profile.previewMaxEdge,
+      bodyOnly: widget.bodyOnly,
     );
+    final source = loaded.source;
+    final previewSource = loaded.preview;
 
     if (!mounted) {
       return;
     }
+    _compareHold.value = false;
     setState(() {
       _imageBytes = source.bytes;
       _disposePreviewImage();
@@ -305,9 +342,9 @@ class _BeautyEditorPageState extends ConsumerState<BeautyEditorPage> {
       _cachedPose = null;
       _cachedPersonMask = null;
       _landmarksReady = false;
+      _recognitionNoticeShown = false;
       _lastApplyMs = null;
       _compareHeld = false;
-      _showOriginal = false;
       _params = BeautyAdjustmentsPanel.initialParams(linkEyes: _linkEyes);
       _brushHistory.clear();
       _activeStrokePoints.clear();
@@ -316,7 +353,14 @@ class _BeautyEditorPageState extends ConsumerState<BeautyEditorPage> {
     });
     ref.read(beautyEngineControllerProvider).manualBrushField = null;
     ref.read(beautyEngineControllerProvider).invalidateRenderStageCache();
-    unawaited(_loadInitialPreviewImage(previewSource));
+    await _loadInitialPreviewImage(previewSource);
+    if (!mounted) {
+      return;
+    }
+    await WidgetsBinding.instance.endOfFrame;
+    if (!mounted) {
+      return;
+    }
     _schedulePreview();
   }
 
@@ -474,26 +518,37 @@ class _BeautyEditorPageState extends ConsumerState<BeautyEditorPage> {
     controller.faceLandmarkThrottle.reset();
     controller.poseLandmarkThrottle.reset();
     controller.personMaskThrottle.reset();
+    final preview = _previewSource!;
     final faces = widget.bodyOnly
         ? <FaceMeshResult>[]
-        : await controller.detectAllFaces(_previewSource!);
-    final pose = await controller.detectPose(_previewSource!);
-    final personMask = await controller.detectPersonMask(_previewSource!);
+        : await controller.detectAllFaces(preview);
+    final pose = await controller.detectPose(preview);
+    // A máscara abre um shader que no telemóvel pode falhar. O rosto e a
+    // pose já ficam guardados: se a máscara lançar, o slider ainda deforma.
     _detectedFaces = faces;
     _selectedFaceIndex =
         faces.isEmpty ? 0 : MultiFaceDetection.indexOfLargest(faces);
     _cachedFace = faces.isEmpty ? null : faces[_selectedFaceIndex];
     _cachedPose = pose;
-    _cachedPersonMask = personMask;
-    if (_previewSource != null && !widget.bodyOnly && _cachedFace != null) {
-      final faceParts = await controller.detectFaceParts(_previewSource!);
-      await controller.assessImageQuality(
-        source: _previewSource!,
-        face: _cachedFace,
-        faceParts: faceParts,
-      );
-    }
     _landmarksReady = true;
+    try {
+      _cachedPersonMask = await controller.detectPersonMask(preview);
+    } catch (error) {
+      _cachedPersonMask = null;
+      debugPrint('person mask: $error');
+    }
+    if (!widget.bodyOnly && _cachedFace != null) {
+      try {
+        final faceParts = await controller.detectFaceParts(preview);
+        await controller.assessImageQuality(
+          source: preview,
+          face: _cachedFace,
+          faceParts: faceParts,
+        );
+      } catch (error) {
+        debugPrint('face parts: $error');
+      }
+    }
     if (kDebugMode && widget.bodyOnly) {
       final legPoints = pose == null
           ? 'sem pose'
@@ -649,6 +704,24 @@ class _BeautyEditorPageState extends ConsumerState<BeautyEditorPage> {
     );
   }
 
+  /// O slider mexe o número mesmo quando o reconhecimento veio vazio. Sem
+  /// este aviso a foto fica igual e parece que o efeito não existe.
+  void _showMissingRecognition() {
+    if (!mounted || _recognitionNoticeShown || widget.bodyOnly || !_landmarksReady) {
+      return;
+    }
+    if (_cachedFace != null || !_paramsNeedFaceOrSkin(_params)) {
+      return;
+    }
+    _recognitionNoticeShown = true;
+    ScaffoldMessenger.of(context).showSnackBar(
+      const SnackBar(
+        content: Text(BeautyEngineLabels.faceNotDetectedHint),
+        duration: Duration(seconds: 3),
+      ),
+    );
+  }
+
   Future<void> _processPreview() async {
     if (_source == null || _previewSource == null) {
       return;
@@ -686,6 +759,7 @@ class _BeautyEditorPageState extends ConsumerState<BeautyEditorPage> {
       if (_previewImage != null &&
           _warpSlidersActive(settled) &&
           _sameRgba(frame.bytes, preview.bytes)) {
+        _showMissingRecognition();
         return;
       }
 
@@ -1070,10 +1144,45 @@ class _BeautyEditorPageState extends ConsumerState<BeautyEditorPage> {
     }
 
     if (!ref.read(authStateProvider).isAuthenticated) {
-      await Navigator.of(context).pushNamed(
-        '/account-required',
-        arguments: const AccountRequiredArgs(forSave: true),
-      );
+      final plansOn = ref.read(enablePlansProvider).valueOrNull == true;
+      if (plansOn) {
+        await Navigator.of(context).pushNamed(
+          '/account-required',
+          arguments: const AccountRequiredArgs(forSave: true),
+        );
+        return;
+      }
+      setState(() => _saving = true);
+      try {
+        final controller = ref.read(beautyEngineControllerProvider);
+        _rebuildBrushForExport();
+        final editedBytes = await controller.exportJpeg(
+          source: source,
+          pipeline: ProcessingPipeline(
+            overrides: Map<String, double>.of(_gatedParams(controller)),
+          ),
+          quality: 92,
+        );
+        _syncBrushFieldToController();
+        final saved = await saveBytesToGallery(editedBytes);
+        if (!mounted) return;
+        setState(() => _saving = false);
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text(
+              saved
+                  ? 'Foto guardada na galeria'
+                  : 'Não foi possível salvar a edição. Tente novamente.',
+            ),
+          ),
+        );
+      } catch (error) {
+        if (!mounted) return;
+        setState(() => _saving = false);
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text(_saveErrorMessage(error))),
+        );
+      }
       return;
     }
 
@@ -1188,7 +1297,7 @@ class _BeautyEditorPageState extends ConsumerState<BeautyEditorPage> {
           if (_imageBytes != null) ...[
             IconButton(
               tooltip: 'Selecionar foto',
-              onPressed: _pickImage,
+              onPressed: _loadingPhoto ? null : _pickImage,
               icon: const Icon(Icons.photo_library_outlined),
             ),
             IconButton(
@@ -1263,7 +1372,25 @@ class _BeautyEditorPageState extends ConsumerState<BeautyEditorPage> {
                               ),
                             ),
                             const SizedBox(height: 20),
-                            PhotoPickCard(onTap: _pickImage),
+                            if (_loadingPhoto)
+                              Padding(
+                                padding: const EdgeInsets.only(top: 28),
+                                child: Column(
+                                  children: [
+                                    const CircularProgressIndicator(),
+                                    const SizedBox(height: 16),
+                                    Text(
+                                      'A carregar a foto',
+                                      style: BrandVisual.text(
+                                        size: 15,
+                                        color: onSurface.withValues(alpha: 0.72),
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                              )
+                            else
+                              PhotoPickCard(onTap: _pickImage),
                             if (kDebugMode) ...[
                               const SizedBox(height: 20),
                               Text(
@@ -1312,74 +1439,74 @@ class _BeautyEditorPageState extends ConsumerState<BeautyEditorPage> {
                                 ),
                                 viewportSize: constraints.biggest,
                               );
-                        final image = SizedBox(
-                          key: _previewImageKey,
-                          width: fitted.width,
-                          height: fitted.height,
-                          child: RepaintBoundary(
-                            child: _showOriginal
-                                ? _originalPreviewImage == null
-                                    ? const Center(
-                                        child: CircularProgressIndicator(),
-                                      )
-                                    : BeautyRgbaPreview(
-                                        image: _originalPreviewImage!,
-                                        fit: BoxFit.fill,
-                                      )
-                                : _previewImage == null
-                                    ? const Center(
-                                        child: CircularProgressIndicator(),
-                                      )
-                                    : BeautyRgbaPreview(
-                                        image: _previewImage!,
-                                        fit: BoxFit.fill,
-                                      ),
-                          ),
-                        );
                         return InteractiveViewer(
                           transformationController: _viewerTransform,
                           minScale: 0.5,
                           maxScale: 4,
                           panEnabled: !_brushMode,
                           scaleEnabled: !_brushMode,
-                          child: Center(
-                            child: _brushMode
-                                ? GestureDetector(
-                                    behavior: HitTestBehavior.opaque,
-                                    onPanStart: (d) =>
-                                        _onBrushStart(d.localPosition),
-                                    onPanUpdate: (d) =>
-                                        _onBrushUpdate(d.localPosition),
-                                    onPanEnd: (_) => _onBrushEnd(),
-                                    child: image,
-                                  )
-                                : Stack(
-                                    alignment: Alignment.center,
-                                    children: [
-                                      image,
-                                      if (!widget.bodyOnly &&
-                                          !_showOriginal &&
-                                          _detectedFaces.length > 1 &&
-                                          preview != null)
-                                        FaceSelectionOverlay(
-                                          faces: _detectedFaces,
-                                          selectedIndex: _selectedFaceIndex,
-                                          imageSize: Size(
-                                            preview.width.toDouble(),
-                                            preview.height.toDouble(),
-                                          ),
-                                          boxSize: fitted,
-                                          onSelected: _selectFace,
-                                        ),
-                                      // Overlay debug desligado (diagnóstico).
-                                      // if (kDebugMode &&
-                                      //     FaceWarpV3Config
-                                      //         .extendedRoiDebugOverlay &&
-                                      //     !_showOriginal &&
-                                      //     preview != null)
-                                      //   _extendedRoiOverlay(fitted),
-                                    ],
-                                  ),
+                          child: ValueListenableBuilder<bool>(
+                            valueListenable: _compareHold,
+                            builder: (context, showOriginal, _) {
+                              final image = SizedBox(
+                                key: _previewImageKey,
+                                width: fitted.width,
+                                height: fitted.height,
+                                child: RepaintBoundary(
+                                  child: showOriginal
+                                      ? _originalPreviewImage == null
+                                          ? const Center(
+                                              child:
+                                                  CircularProgressIndicator(),
+                                            )
+                                          : BeautyRgbaPreview(
+                                              image: _originalPreviewImage!,
+                                              fit: BoxFit.fill,
+                                            )
+                                      : _previewImage == null
+                                          ? const Center(
+                                              child:
+                                                  CircularProgressIndicator(),
+                                            )
+                                          : BeautyRgbaPreview(
+                                              image: _previewImage!,
+                                              fit: BoxFit.fill,
+                                            ),
+                                ),
+                              );
+                              return Center(
+                                child: _brushMode
+                                    ? GestureDetector(
+                                        behavior: HitTestBehavior.opaque,
+                                        onPanStart: (d) =>
+                                            _onBrushStart(d.localPosition),
+                                        onPanUpdate: (d) =>
+                                            _onBrushUpdate(d.localPosition),
+                                        onPanEnd: (_) => _onBrushEnd(),
+                                        child: image,
+                                      )
+                                    : Stack(
+                                        alignment: Alignment.center,
+                                        children: [
+                                          image,
+                                          if (!widget.bodyOnly &&
+                                              !showOriginal &&
+                                              _detectedFaces.length > 1 &&
+                                              preview != null)
+                                            FaceSelectionOverlay(
+                                              faces: _detectedFaces,
+                                              selectedIndex: _selectedFaceIndex,
+                                              imageSize: Size(
+                                                preview.width.toDouble(),
+                                                preview.height.toDouble(),
+                                              ),
+                                              boxSize: fitted,
+                                              onSelected: _selectFace,
+                                            ),
+                                        ],
+                                      ),
+                              );
+                            },
                           ),
                         );
                       },
@@ -1441,9 +1568,11 @@ class _BeautyEditorPageState extends ConsumerState<BeautyEditorPage> {
                     child: _CompareHoldButton(
                       key: const ValueKey('compare_hold'),
                       onHold: (holding) {
+                        // Sem setState: no Android reconstruir o botão no
+                        // pointer down cancela o toque e a original não fica.
                         _compareHeld = holding;
-                        if (_showOriginal != holding) {
-                          setState(() => _showOriginal = holding);
+                        if (_compareHold.value != holding) {
+                          _compareHold.value = holding;
                         }
                       },
                     ),
@@ -1456,7 +1585,7 @@ class _BeautyEditorPageState extends ConsumerState<BeautyEditorPage> {
                       ),
                     ),
                   ),
-                if (_processing)
+                if (_processing || _loadingPhoto)
                   const Positioned(
                     left: 0,
                     right: 0,
@@ -1466,7 +1595,9 @@ class _BeautyEditorPageState extends ConsumerState<BeautyEditorPage> {
                       color: AppColors.primary,
                     ),
                   ),
-                if (widget.labMode && _imageBytes != null && !_showOriginal)
+                if (widget.labMode &&
+                    _imageBytes != null &&
+                    !_compareHold.value)
                   Positioned(
                     top: 12,
                     left: 12,
@@ -1477,7 +1608,9 @@ class _BeautyEditorPageState extends ConsumerState<BeautyEditorPage> {
                   ),
                 if (kDebugMode)
                   Positioned(
-                    top: widget.labMode && _imageBytes != null && !_showOriginal
+                    top: widget.labMode &&
+                            _imageBytes != null &&
+                            !_compareHold.value
                         ? 168
                         : 12,
                     left: 12,
