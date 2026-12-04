@@ -38,6 +38,8 @@ class CameraPreferences {
     this.sharpEnabled = true,
     this.maxResolution = false,
     this.beauty = CameraBeauty.off,
+    this.beautyIntensity = CameraBeauty.defaultIntensity,
+    this.lipShade = LipShade.rose,
   });
 
   final bool tipsEnabled;
@@ -53,6 +55,10 @@ class CameraPreferences {
   /// Pele lisa / maquiagem ao vivo.
   final CameraBeauty beauty;
 
+  /// Barrinha "Leve — Forte" (0,15–1).
+  final double beautyIntensity;
+  final LipShade lipShade;
+
   CameraPreferences copyWith({
     bool? tipsEnabled,
     bool? voiceEnabled,
@@ -60,6 +66,8 @@ class CameraPreferences {
     bool? sharpEnabled,
     bool? maxResolution,
     CameraBeauty? beauty,
+    double? beautyIntensity,
+    LipShade? lipShade,
   }) {
     return CameraPreferences(
       tipsEnabled: tipsEnabled ?? this.tipsEnabled,
@@ -68,6 +76,8 @@ class CameraPreferences {
       sharpEnabled: sharpEnabled ?? this.sharpEnabled,
       maxResolution: maxResolution ?? this.maxResolution,
       beauty: beauty ?? this.beauty,
+      beautyIntensity: beautyIntensity ?? this.beautyIntensity,
+      lipShade: lipShade ?? this.lipShade,
     );
   }
 }
@@ -84,6 +94,8 @@ class CameraPreferencesNotifier extends StateNotifier<CameraPreferences> {
   static const _sharpKey = 'camera_sharp_enabled';
   static const _maxResKey = 'camera_max_resolution';
   static const _beautyKey = 'camera_beauty_level';
+  static const _intensityKey = 'camera_beauty_intensity';
+  static const _lipKey = 'camera_lip_shade';
 
   Future<void> _load() async {
     try {
@@ -95,6 +107,10 @@ class CameraPreferencesNotifier extends StateNotifier<CameraPreferences> {
         sharpEnabled: prefs.getBool(_sharpKey) ?? true,
         maxResolution: prefs.getBool(_maxResKey) ?? false,
         beauty: CameraBeauty.fromIndex(prefs.getInt(_beautyKey)),
+        beautyIntensity: CameraBeauty.clampIntensity(
+          prefs.getDouble(_intensityKey) ?? CameraBeauty.defaultIntensity,
+        ),
+        lipShade: LipShade.fromIndex(prefs.getInt(_lipKey)),
       );
     } catch (_) {}
   }
@@ -108,6 +124,8 @@ class CameraPreferencesNotifier extends StateNotifier<CameraPreferences> {
       await prefs.setBool(_sharpKey, state.sharpEnabled);
       await prefs.setBool(_maxResKey, state.maxResolution);
       await prefs.setInt(_beautyKey, state.beauty.index);
+      await prefs.setDouble(_intensityKey, state.beautyIntensity);
+      await prefs.setInt(_lipKey, state.lipShade.index);
     } catch (_) {}
   }
 
@@ -136,6 +154,17 @@ class CameraPreferencesNotifier extends StateNotifier<CameraPreferences> {
     state = state.copyWith(beauty: state.beauty.next);
     _save();
     return state.beauty;
+  }
+
+  /// Muda a barrinha (salva quando a pessoa solta).
+  void setBeautyIntensity(double v, {bool save = true}) {
+    state = state.copyWith(beautyIntensity: CameraBeauty.clampIntensity(v));
+    if (save) _save();
+  }
+
+  void setLipShade(LipShade shade) {
+    state = state.copyWith(lipShade: shade);
+    _save();
   }
 
   void toggleGrid() {

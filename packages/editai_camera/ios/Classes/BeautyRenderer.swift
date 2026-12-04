@@ -7,6 +7,14 @@ import Vision
 struct BeautySettings: Equatable {
   var smooth: Double = 0
   var makeup: Double = 0
+  /// Cor do batom (0–1).
+  var lip: (r: Double, g: Double, b: Double) = (0.78, 0.30, 0.36)
+
+  var lipColor: CIColor { CIColor(red: lip.r, green: lip.g, blue: lip.b) }
+
+  static func == (l: BeautySettings, r: BeautySettings) -> Bool {
+    l.smooth == r.smooth && l.makeup == r.makeup && l.lip == r.lip
+  }
 
   var isActive: Bool { smooth > 0.01 || makeup > 0.01 }
 }
@@ -62,7 +70,6 @@ struct FaceGeometry {
 ///
 /// Maquiagem natural: batom (mantém o brilho e a textura dos lábios) e blush.
 enum BeautyRenderer {
-  static let lipColor = CIColor(red: 0.78, green: 0.24, blue: 0.33)
   static let blushColor = CIColor(red: 0.93, green: 0.42, blue: 0.47)
 
   // MARK: - Detectar rostos
@@ -139,7 +146,8 @@ enum BeautyRenderer {
         local = smoothSkin(local, face: face, region: region, amount: settings.smooth)
       }
       if settings.makeup > 0.01 {
-        local = makeup(local, face: face, region: region, amount: settings.makeup)
+        local = makeup(
+          local, face: face, region: region, amount: settings.makeup, lipColor: settings.lipColor)
       }
       out = local.cropped(to: region).composited(over: out)
     }
@@ -177,7 +185,7 @@ enum BeautyRenderer {
   }
 
   private static func makeup(
-    _ image: CIImage, face: FaceGeometry, region: CGRect, amount: Double
+    _ image: CIImage, face: FaceGeometry, region: CGRect, amount: Double, lipColor: CIColor
   ) -> CIImage {
     let a = CGFloat(max(0, min(1, amount)))
     let w = face.width
@@ -191,8 +199,8 @@ enum BeautyRenderer {
       let deep = CIImage(color: lipColor).cropped(to: region).applyingFilter(
         "CIMultiplyBlendMode", parameters: [kCIInputBackgroundImageKey: out])
       let lips = colored.applyingFilter(
-        "CIDissolveTransition", parameters: [kCIInputTargetImageKey: deep, kCIInputTimeKey: 0.3])
-      let mask = drawMask(region: region, feather: max(1, w * 0.006), opacity: 0.6 * a) { ctx in
+        "CIDissolveTransition", parameters: [kCIInputTargetImageKey: deep, kCIInputTimeKey: 0.15])
+      let mask = drawMask(region: region, feather: max(1, w * 0.006), opacity: 0.35 * a) { ctx in
         fill(ctx, face.outerLips, scale: 1.04)
         if face.innerLips.count >= 4 { fill(ctx, face.innerLips, scale: 1.0, gray: 0) }
       }

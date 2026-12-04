@@ -9,11 +9,22 @@ void main() {
   });
 
   test('só a maquiagem liga o batom; desligado não mexe em nada', () {
-    expect(CameraBeauty.off.smooth, 0);
-    expect(CameraBeauty.off.makeup, 0);
-    expect(CameraBeauty.skin.makeup, 0);
-    expect(CameraBeauty.skinMakeup.makeup, greaterThan(0));
-    expect(CameraBeauty.skinMakeup.smooth, CameraBeauty.skin.smooth);
+    expect(CameraBeauty.off.smoothFor(1), 0);
+    expect(CameraBeauty.off.makeupFor(1), 0);
+    expect(CameraBeauty.skin.makeupFor(1), 0);
+    expect(CameraBeauty.skin.smoothFor(0.5), 0.5);
+    expect(CameraBeauty.skinMakeup.makeupFor(0.5), 0.5);
+  });
+
+  test('intensidade nunca abaixo do mínimo nem acima de 1', () {
+    expect(CameraBeauty.skin.smoothFor(0), CameraBeauty.minIntensity);
+    expect(CameraBeauty.skin.smoothFor(3), 1);
+  });
+
+  test('cor de batom salva inválida volta para rosado', () {
+    expect(LipShade.fromIndex(null), LipShade.rose);
+    expect(LipShade.fromIndex(7), LipShade.rose);
+    expect(LipShade.fromIndex(2), LipShade.red);
   });
 
   test('fromIndex tolera valor salvo inválido', () {

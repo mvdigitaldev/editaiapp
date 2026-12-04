@@ -182,6 +182,9 @@ class EditaiCameraPlugin :
                 session?.beauty = BeautySettings(
                     (call.argument<Double>("smooth") ?: 0.0).toFloat(),
                     (call.argument<Double>("makeup") ?: 0.0).toFloat(),
+                    (call.argument<Double>("lipR") ?: 0.78).toFloat(),
+                    (call.argument<Double>("lipG") ?: 0.30).toFloat(),
+                    (call.argument<Double>("lipB") ?: 0.36).toFloat(),
                 )
                 result.success(null)
             }

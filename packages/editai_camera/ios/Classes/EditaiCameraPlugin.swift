@@ -105,7 +105,12 @@ public class EditaiCameraPlugin: NSObject, FlutterPlugin, FlutterStreamHandler {
       session?.setBeauty(
         BeautySettings(
           smooth: (args["smooth"] as? NSNumber)?.doubleValue ?? 0,
-          makeup: (args["makeup"] as? NSNumber)?.doubleValue ?? 0))
+          makeup: (args["makeup"] as? NSNumber)?.doubleValue ?? 0,
+          lip: (
+            (args["lipR"] as? NSNumber)?.doubleValue ?? 0.78,
+            (args["lipG"] as? NSNumber)?.doubleValue ?? 0.30,
+            (args["lipB"] as? NSNumber)?.doubleValue ?? 0.36
+          )))
       result(nil)
 
     case "takePicture":

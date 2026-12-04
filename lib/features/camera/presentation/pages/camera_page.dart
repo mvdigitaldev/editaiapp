@@ -67,6 +67,10 @@ class _CameraPageState extends ConsumerState<CameraPage>
   String? _filterToast;
   Timer? _filterToastTimer;
 
+  /// Barrinha de intensidade + cores de batom (some sozinha).
+  bool _beautyPanel = false;
+  Timer? _beautyPanelTimer;
+
   bool _capturing = false;
 
   // Sensores e análise.
@@ -123,6 +127,7 @@ class _CameraPageState extends ConsumerState<CameraPage>
     _tickTimer?.cancel();
     _focusTimer?.cancel();
     _filterToastTimer?.cancel();
+    _beautyPanelTimer?.cancel();
     _praiseTimer?.cancel();
     _accelSub?.cancel();
     _gyroSub?.cancel();
@@ -212,7 +217,7 @@ class _CameraPageState extends ConsumerState<CameraPage>
         faceModelPath: _faceModelPath,
       );
       await EditaiCamera.setFlash(_flash);
-      await _sendBeauty(prefs.beauty);
+      await _sendBeauty(prefs);
       if (!mounted) {
         await EditaiCamera.close();
         return;
@@ -385,11 +390,14 @@ class _CameraPageState extends ConsumerState<CameraPage>
     });
   }
 
-  Future<void> _sendBeauty(CameraBeauty beauty) async {
+  Future<void> _sendBeauty(CameraPreferences prefs) async {
+    final b = prefs.beauty;
+    final lip = prefs.lipShade;
     try {
       await EditaiCamera.setBeauty(
-        smooth: beauty.smooth,
-        makeup: beauty.makeup,
+        smooth: b.smoothFor(prefs.beautyIntensity),
+        makeup: b.makeupFor(prefs.beautyIntensity),
+        lipColor: (r: lip.r, g: lip.g, b: lip.b),
       );
     } catch (_) {}
   }
@@ -397,13 +405,44 @@ class _CameraPageState extends ConsumerState<CameraPage>
   /// Botão "Beleza": sem retoque → pele lisa → pele + maquiagem.
   void _cycleBeauty() {
     HapticFeedback.selectionClick();
-    final next = ref.read(cameraPreferencesProvider.notifier).cycleBeauty();
-    _sendBeauty(next);
+    final notifier = ref.read(cameraPreferencesProvider.notifier);
+    final next = notifier.cycleBeauty();
+    _sendBeauty(ref.read(cameraPreferencesProvider));
     final live = _preview?.liveBeauty ?? false;
     _showToast(
       next.isOn && !live ? '${next.label}\n(aparece na foto)' : next.label,
       ms: 1400,
     );
+    if (next.isOn) {
+      _keepBeautyPanel();
+    } else {
+      _beautyPanelTimer?.cancel();
+      setState(() => _beautyPanel = false);
+    }
+  }
+
+  /// Mostra a barrinha e esconde depois de alguns segundos parada.
+  void _keepBeautyPanel() {
+    _beautyPanelTimer?.cancel();
+    if (!_beautyPanel) setState(() => _beautyPanel = true);
+    _beautyPanelTimer = Timer(const Duration(seconds: 5), () {
+      if (mounted) setState(() => _beautyPanel = false);
+    });
+  }
+
+  void _onIntensity(double v, {bool done = false}) {
+    ref
+        .read(cameraPreferencesProvider.notifier)
+        .setBeautyIntensity(v, save: done);
+    _sendBeauty(ref.read(cameraPreferencesProvider));
+    _keepBeautyPanel();
+  }
+
+  void _onLipShade(LipShade shade) {
+    HapticFeedback.selectionClick();
+    ref.read(cameraPreferencesProvider.notifier).setLipShade(shade);
+    _sendBeauty(ref.read(cameraPreferencesProvider));
+    _keepBeautyPanel();
   }
 
   Future<void> _toggleFlash() async {
@@ -694,6 +733,18 @@ class _CameraPageState extends ConsumerState<CameraPage>
                         ),
                       ),
                     ),
+                    if (_beautyPanel && prefs.beauty.isOn)
+                      Positioned(
+                        left: 10,
+                        right: 10,
+                        bottom: 84,
+                        child: _BeautyPanel(
+                          prefs: prefs,
+                          onIntensity: (v) => _onIntensity(v),
+                          onIntensityEnd: (v) => _onIntensity(v, done: true),
+                          onLipShade: _onLipShade,
+                        ),
+                      ),
                     Positioned(
                       right: 10,
                       bottom: 8,
@@ -1043,6 +1094,100 @@ class _BottomControls extends StatelessWidget {
               : null,
         ),
       ],
+    );
+  }
+}
+
+/// Barrinha "Leve — Forte" e as cores de batom.
+class _BeautyPanel extends StatelessWidget {
+  const _BeautyPanel({
+    required this.prefs,
+    required this.onIntensity,
+    required this.onIntensityEnd,
+    required this.onLipShade,
+  });
+
+  final CameraPreferences prefs;
+  final ValueChanged<double> onIntensity;
+  final ValueChanged<double> onIntensityEnd;
+  final ValueChanged<LipShade> onLipShade;
+
+  @override
+  Widget build(BuildContext context) {
+    final label = BrandVisual.text(
+      size: 15,
+      weight: FontWeight.w700,
+      color: Colors.white,
+    );
+    return Container(
+      padding: const EdgeInsets.fromLTRB(14, 8, 14, 10),
+      decoration: BoxDecoration(
+        color: Colors.black.withValues(alpha: 0.6),
+        borderRadius: BorderRadius.circular(20),
+      ),
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Row(
+            children: [
+              Text('Leve', style: label),
+              Expanded(
+                child: Slider(
+                  value: prefs.beautyIntensity,
+                  min: CameraBeauty.minIntensity,
+                  max: 1,
+                  activeColor: const Color(0xFFFF8FB1),
+                  inactiveColor: Colors.white24,
+                  semanticFormatterCallback: (v) =>
+                      'Intensidade ${(v * 100).round()} por cento',
+                  onChanged: onIntensity,
+                  onChangeEnd: onIntensityEnd,
+                ),
+              ),
+              Text('Forte', style: label),
+            ],
+          ),
+          if (prefs.beauty.hasMakeup)
+            Row(
+              mainAxisAlignment: MainAxisAlignment.spaceEvenly,
+              children: [
+                for (final shade in LipShade.values)
+                  Semantics(
+                    button: true,
+                    selected: shade == prefs.lipShade,
+                    label: 'Batom ${shade.label}',
+                    child: GestureDetector(
+                      onTap: () => onLipShade(shade),
+                      child: ExcludeSemantics(
+                        child: Column(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            Container(
+                              width: 40,
+                              height: 40,
+                              decoration: BoxDecoration(
+                                color: Color(shade.argb),
+                                shape: BoxShape.circle,
+                                border: Border.all(
+                                  color: shade == prefs.lipShade
+                                      ? Colors.white
+                                      : Colors.white24,
+                                  width: shade == prefs.lipShade ? 3 : 1,
+                                ),
+                              ),
+                            ),
+                            const SizedBox(height: 2),
+                            Text(shade.label,
+                                style: label.copyWith(fontSize: 13)),
+                          ],
+                        ),
+                      ),
+                    ),
+                  ),
+              ],
+            ),
+        ],
+      ),
     );
   }
 }

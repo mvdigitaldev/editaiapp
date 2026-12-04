@@ -17,7 +17,13 @@ import kotlin.math.min
 import kotlin.math.roundToInt
 
 /** Pele lisa e maquiagem (0 = desligado, 1 = máximo). */
-data class BeautySettings(val smooth: Float = 0f, val makeup: Float = 0f) {
+data class BeautySettings(
+    val smooth: Float = 0f,
+    val makeup: Float = 0f,
+    val lipR: Float = 0.78f,
+    val lipG: Float = 0.30f,
+    val lipB: Float = 0.36f,
+) {
     val isActive get() = smooth > 0.01f || makeup > 0.01f
 }
 
@@ -27,9 +33,6 @@ data class BeautySettings(val smooth: Float = 0f, val makeup: Float = 0f) {
  * textura fina; batom que mantém o brilho dos lábios; blush suave.
  */
 object Beauty {
-    private const val LIP_R = 0.78f
-    private const val LIP_G = 0.24f
-    private const val LIP_B = 0.33f
     private val BLUSH = Color.rgb(237, 107, 120)
 
     private class Face(
@@ -94,8 +97,8 @@ object Beauty {
                 rightEye = pts(FaceContour.RIGHT_EYE),
                 leftBrow = pts(FaceContour.LEFT_EYEBROW_TOP) + pts(FaceContour.LEFT_EYEBROW_BOTTOM).reversed(),
                 rightBrow = pts(FaceContour.RIGHT_EYEBROW_TOP) + pts(FaceContour.RIGHT_EYEBROW_BOTTOM).reversed(),
-                outerLips = pts(FaceContour.UPPER_LIP_TOP) + pts(FaceContour.LOWER_LIP_BOTTOM),
-                innerLips = pts(FaceContour.UPPER_LIP_BOTTOM) + pts(FaceContour.LOWER_LIP_TOP),
+                outerLips = pts(FaceContour.UPPER_LIP_TOP) + pts(FaceContour.LOWER_lbOTTOM),
+                innerLips = pts(FaceContour.UPPER_lbOTTOM) + pts(FaceContour.LOWER_LIP_TOP),
             )
         } catch (_: Exception) {
             return null
@@ -144,9 +147,9 @@ object Beauty {
                 }
             }
             for (i in px.indices) {
-                val m = (mask[i] and 0xFF) / 255f * 0.6f * a
+                val m = (mask[i] and 0xFF) / 255f * 0.35f * a
                 if (m <= 0f) continue
-                px[i] = lipstick(px[i], m)
+                px[i] = lipstick(px[i], m, s.lipR, s.lipG, s.lipB)
             }
         }
 
@@ -167,15 +170,15 @@ object Beauty {
     }
 
     /** Cor do batom com a luminosidade do lábio (+ um toque de "multiplicar"). */
-    private fun lipstick(p: Int, m: Float): Int {
+    private fun lipstick(p: Int, m: Float, lr: Float, lg: Float, lb: Float): Int {
         val r = (p shr 16 and 0xFF) / 255f
         val g = (p shr 8 and 0xFF) / 255f
         val b = (p and 0xFF) / 255f
         val lum = 0.3f * r + 0.59f * g + 0.11f * b
-        val lipLum = 0.3f * LIP_R + 0.59f * LIP_G + 0.11f * LIP_B
-        var cr = LIP_R + (lum - lipLum)
-        var cg = LIP_G + (lum - lipLum)
-        var cb = LIP_B + (lum - lipLum)
+        val lipLum = 0.3f * lr + 0.59f * lg + 0.11f * lb
+        var cr = lr + (lum - lipLum)
+        var cg = lg + (lum - lipLum)
+        var cb = lb + (lum - lipLum)
         // Mantém dentro do intervalo sem mudar a luminosidade (ClipColor).
         val l = 0.3f * cr + 0.59f * cg + 0.11f * cb
         val lo = min(cr, min(cg, cb))
@@ -186,9 +189,9 @@ object Beauty {
         if (hi > 1f) {
             cr = l + (cr - l) * (1 - l) / (hi - l); cg = l + (cg - l) * (1 - l) / (hi - l); cb = l + (cb - l) * (1 - l) / (hi - l)
         }
-        cr = cr * 0.7f + r * LIP_R * 0.3f
-        cg = cg * 0.7f + g * LIP_G * 0.3f
-        cb = cb * 0.7f + b * LIP_B * 0.3f
+        cr = cr * 0.85f + r * lr * 0.15f
+        cg = cg * 0.85f + g * lg * 0.15f
+        cb = cb * 0.85f + b * lb * 0.15f
         fun ch(o: Float, n: Float) = ((o + (n - o) * m) * 255f).roundToInt().coerceIn(0, 255)
         return (p and -0x1000000) or (ch(r, cr) shl 16) or (ch(g, cg) shl 8) or ch(b, cb)
     }

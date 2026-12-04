@@ -262,8 +262,19 @@ class EditaiCamera {
 
   /// Pele lisa e maquiagem (0 = desligado, 1 = máximo). Aparece ao vivo e
   /// é aplicado igual na foto.
-  static Future<void> setBeauty({double smooth = 0, double makeup = 0}) =>
-      _invoke('setBeauty', {'smooth': smooth, 'makeup': makeup});
+  /// [lipColor]: cor do batom (r, g, b de 0 a 1).
+  static Future<void> setBeauty({
+    double smooth = 0,
+    double makeup = 0,
+    ({double r, double g, double b}) lipColor = (r: 0.78, g: 0.30, b: 0.36),
+  }) =>
+      _invoke('setBeauty', {
+        'smooth': smooth,
+        'makeup': makeup,
+        'lipR': lipColor.r,
+        'lipG': lipColor.g,
+        'lipB': lipColor.b,
+      });
 
   /// Foco e exposição no ponto tocado (0–1, como aparece na tela).
   static Future<void> setFocusPoint(double x, double y) =>
