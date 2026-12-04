@@ -12,4 +12,7 @@ Pod::Spec.new do |s|
   s.platform         = :ios, '15.0'
   s.swift_version    = '5.0'
   s.frameworks       = 'AVFoundation', 'CoreImage', 'CoreMedia', 'CoreVideo'
+  # Piscada confiável (blendshapes eyeBlink). Mesma versão do beauty_mediapipe.
+  s.dependency 'MediaPipeTasksVision', '0.10.21'
+  s.static_framework = true
 end

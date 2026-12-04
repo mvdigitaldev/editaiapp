@@ -47,8 +47,16 @@ class TipEngine {
   CameraTipTrigger? _current;
   DateTime? _currentClearSince;
   DateTime? _currentShownAt;
+  CameraTipTrigger? _resolved;
 
   CameraTipTrigger? get current => _current;
+
+  /// Problema que acabou de ser corrigido pela pessoa (lido uma vez só).
+  CameraTipTrigger? takeResolved() {
+    final r = _resolved;
+    _resolved = null;
+    return r;
+  }
 
   /// Atualiza com a leitura mais recente e devolve a dica a mostrar.
   CameraTipTrigger? update(SceneSignals s, DateTime now) {
@@ -90,6 +98,7 @@ class TipEngine {
       }
       _currentClearSince ??= now;
       if (now.difference(_currentClearSince!) < hideAfter) return _current;
+      if (!_current!.isLesson) _resolved = _current;
       _current = null;
       _currentClearSince = null;
     }

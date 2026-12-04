@@ -40,6 +40,7 @@ PODS:
     - SwiftyGif
   - editai_camera (0.1.0):
     - Flutter
+    - MediaPipeTasksVision (= 0.10.21)
   - file_picker (0.0.1):
     - DKImagePickerController/PhotoGallery
     - Flutter
@@ -253,7 +254,7 @@ SPEC CHECKSUMS:
   CwlCatchExceptionSupport: 54ccab8d8c78907b57f99717fb19d4cc3bce02dc
   DKImagePickerController: 946cec48c7873164274ecc4624d19e3da4c1ef3c
   DKPhotoGallery: b3834fecb755ee09a593d7c9e389d8b5d6deed60
-  editai_camera: 118c211e0b84dc72a59d08c6355ef263291dacfe
+  editai_camera: bb73e7d86d651571f240d7254352ed4aaa53c843
   file_picker: a0560bc09d61de87f12d246fc47d2119e6ef37be
   Firebase: d99ac19b909cd2c548339c2241ecd0d1599ab02e
   firebase_core: 995454a784ff288be5689b796deb9e9fa3601818

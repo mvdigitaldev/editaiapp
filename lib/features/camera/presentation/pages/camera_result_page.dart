@@ -10,6 +10,8 @@ import '../../../../core/theme/brand_visual.dart';
 import '../../../../core/utils/image_save_utils.dart';
 import '../../../editor/manual_editor/presentation/pages/manual_editor_page.dart';
 import '../../../editor/presentation/pages/edit_image_page.dart';
+import '../../domain/tip_log.dart';
+import '../widgets/camera_tips_sheet.dart';
 
 /// Foto recém-tirada + o que fazer com ela, em botões grandes.
 ///
@@ -21,7 +23,11 @@ class CameraResultPage extends ConsumerStatefulWidget {
     required this.imagePath,
     this.useMode = false,
     this.aestheticsScore,
+    this.tips = const [],
   });
+
+  /// Dicas que apareceram enquanto a pessoa preparava esta foto.
+  final List<TipLogEntry> tips;
 
   final String imagePath;
   final bool useMode;
@@ -202,6 +208,31 @@ class _CameraResultPageState extends ConsumerState<CameraResultPage> {
                 ),
               ),
             ),
+            if (widget.tips.isNotEmpty)
+              Padding(
+                padding: const EdgeInsets.only(top: 8),
+                child: TextButton.icon(
+                  onPressed: () => showCameraTipsSheet(
+                    context,
+                    entries: widget.tips,
+                    title: 'Dicas desta foto',
+                    showSettings: false,
+                  ),
+                  style: TextButton.styleFrom(
+                    foregroundColor: const Color(0xFFFFC83D),
+                    minimumSize: const Size(48, 48),
+                  ),
+                  icon: const Icon(Icons.lightbulb_rounded),
+                  label: Text(
+                    'Ver as dicas desta foto (${widget.tips.length})',
+                    style: BrandVisual.text(
+                      size: 17,
+                      weight: FontWeight.w700,
+                      color: const Color(0xFFFFC83D),
+                    ),
+                  ),
+                ),
+              ),
             const SizedBox(height: 16),
             Padding(
               padding: const EdgeInsets.symmetric(horizontal: 16),

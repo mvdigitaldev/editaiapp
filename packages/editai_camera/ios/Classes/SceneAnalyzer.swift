@@ -1,5 +1,6 @@
 import CoreVideo
 import Foundation
+import MediaPipeTasksVision
 import Vision
 
 /// Entende a cena com o Vision da Apple, direto no aparelho (sem internet):
@@ -13,6 +14,24 @@ final class SceneAnalyzer {
   /// Chamado no máximo ~1x por segundo com o resultado.
   var onScene: (([String: Any]) -> Void)?
 
+  /// MediaPipe Face Landmarker: dá a "piscada" de cada olho (0–1).
+  /// O Vision da Apple desenha o olho aberto mesmo com ele fechado.
+  private var blinkDetector: FaceLandmarker?
+
+  func configureBlink(modelPath: String?) {
+    guard let path = modelPath, FileManager.default.fileExists(atPath: path) else { return }
+    queue.async { [weak self] in
+      var options = FaceLandmarkerOptions()
+      options.baseOptions.modelAssetPath = path
+      options.runningMode = .image
+      options.numFaces = 4
+      options.outputFaceBlendshapes = true
+      options.minFaceDetectionConfidence = 0.5
+      options.minFacePresenceConfidence = 0.5
+      self?.blinkDetector = try? FaceLandmarker(options: options)
+    }
+  }
+
   func submit(_ buffer: CVPixelBuffer, isFront: Bool) {
     let now = CFAbsoluteTimeGetCurrent()
     guard !busy, now - lastRun >= interval else { return }
@@ -21,7 +40,12 @@ final class SceneAnalyzer {
     queue.async { [weak self] in
       guard let self = self else { return }
       defer { self.busy = false }
-      if let result = Self.analyze(buffer, isFront: isFront) {
+      if var result = Self.analyze(buffer, isFront: isFront) {
+        if let blink = self.blink(buffer) {
+          // Fechado = os dois olhos com piscada alta, em algum rosto.
+          result["eyeClosure"] = blink
+          result["eyesClosed"] = blink >= 0.55
+        }
         self.onScene?(result)
       }
     }
@@ -62,7 +86,7 @@ final class SceneAnalyzer {
         guard let l = face.landmarks?.leftEye, let r = face.landmarks?.rightEye else {
           return false
         }
-        return eyeOpenness(l) < 0.12 && eyeOpenness(r) < 0.12
+        return eyeOpenness(l) < 0.16 && eyeOpenness(r) < 0.16
       }
     }
 
@@ -70,6 +94,25 @@ final class SceneAnalyzer {
       payload["horizon"] = Double(h.angle) * 180 / Double.pi
     }
     return payload
+  }
+
+  /// Maior "fechamento" (o menor dos dois olhos) entre os rostos, 0–1.
+  private func blink(_ buffer: CVPixelBuffer) -> Double? {
+    guard let detector = blinkDetector,
+      let image = try? MPImage(pixelBuffer: buffer),
+      let result = try? detector.detect(image: image)
+    else { return nil }
+    var worst: Double?
+    for face in result.faceBlendshapes {
+      var left = 0.0, right = 0.0
+      for c in face.categories {
+        if c.categoryName == "eyeBlinkLeft" { left = Double(c.score) }
+        if c.categoryName == "eyeBlinkRight" { right = Double(c.score) }
+      }
+      let closure = min(left, right)
+      worst = max(worst ?? 0, closure)
+    }
+    return worst
   }
 
   private static func area(_ r: CGRect) -> CGFloat { r.width * r.height }

@@ -58,9 +58,12 @@ class SceneAnalyzer(private val onScene: (Map<String, Any?>) -> Unit) {
                 }
                 val withEyes = found.filter { it.leftEyeOpenProbability != null && it.rightEyeOpenProbability != null }
                 if (withEyes.isNotEmpty()) {
-                    payload["eyesClosed"] = withEyes.any {
-                        (it.leftEyeOpenProbability ?: 1f) < 0.25f && (it.rightEyeOpenProbability ?: 1f) < 0.25f
+                    // Fechamento = 1 - o olho mais aberto; pega o pior rosto.
+                    val closure = withEyes.maxOf {
+                        1.0 - maxOf(it.leftEyeOpenProbability ?: 1f, it.rightEyeOpenProbability ?: 1f).toDouble()
                     }
+                    payload["eyeClosure"] = closure
+                    payload["eyesClosed"] = closure >= 0.7
                 }
                 onScene(payload)
             } catch (_: Exception) {

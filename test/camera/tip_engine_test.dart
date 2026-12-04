@@ -5,6 +5,7 @@ import 'package:editaiapp/features/camera/domain/luma_analyzer.dart';
 import 'package:editaiapp/features/camera/domain/scene_kind.dart';
 import 'package:editaiapp/features/camera/domain/scene_signals.dart';
 import 'package:editaiapp/features/camera/domain/tip_engine.dart';
+import 'package:editaiapp/features/camera/domain/tip_log.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 void main() {
@@ -230,6 +231,52 @@ void main() {
       expect(
         e.activeTriggers(const SceneSignals(eyesClosed: true)),
         contains(CameraTipTrigger.eyesClosed),
+      );
+    });
+  });
+
+  group('você acertou', () {
+    test('problema corrigido vira "resolvido"', () {
+      final e = TipEngine();
+      const tilted = SceneSignals(tiltDegrees: 8);
+      e.update(tilted, at(0));
+      expect(e.update(tilted, at(1300)), CameraTipTrigger.tilted);
+      e.update(const SceneSignals(tiltDegrees: 0.5), at(1400));
+      expect(e.update(const SceneSignals(tiltDegrees: 0.5), at(2400)), isNull);
+      expect(e.takeResolved(), CameraTipTrigger.tilted);
+      expect(e.takeResolved(), isNull); // lido uma vez só
+    });
+
+    test('fechar no X não conta como resolvido', () {
+      final e = TipEngine();
+      const dark = SceneSignals(meanLuma: 20);
+      e.update(dark, at(0));
+      e.update(dark, at(1300));
+      e.dismiss(at(1400));
+      expect(e.takeResolved(), isNull);
+    });
+  });
+
+  group('TipLog', () {
+    test('guarda o que apareceu e o que aconteceu', () {
+      final log = TipLog();
+      log.shown(CameraTipTrigger.tilted, at(0));
+      log.shown(CameraTipTrigger.sceneFood, at(2000));
+      log.resolved(CameraTipTrigger.tilted);
+      log.seen(CameraTipTrigger.sceneFood);
+      final entries = log.entries;
+      expect(entries.first.trigger, CameraTipTrigger.sceneFood);
+      expect(entries.last.status, TipLogStatus.resolved);
+    });
+
+    test('dicas desta foto = só as desde a foto anterior', () {
+      final log = TipLog();
+      log.shown(CameraTipTrigger.tilted, at(0));
+      log.markPhoto(at(1000));
+      log.shown(CameraTipTrigger.tooDark, at(2000));
+      expect(
+        log.sinceLastPhoto.map((e) => e.trigger),
+        [CameraTipTrigger.tooDark],
       );
     });
   });

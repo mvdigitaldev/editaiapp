@@ -156,3 +156,15 @@ const Map<CameraTipTrigger, CameraTip> defaultCameraTips = {
     message: 'Segure o celular um pouco acima dos olhos.',
   ),
 };
+
+/// Frase curta de parabéns quando a pessoa corrige o problema.
+String? resolvedMessage(CameraTipTrigger t) => switch (t) {
+      CameraTipTrigger.tilted => 'Isso! Celular reto',
+      CameraTipTrigger.horizonTilted => 'Isso! Horizonte reto',
+      CameraTipTrigger.tooDark => 'Boa! Luz melhor',
+      CameraTipTrigger.faceDark => 'Boa! Rosto iluminado',
+      CameraTipTrigger.backlit => 'Boa! Luz de frente',
+      CameraTipTrigger.eyesClosed => 'Olhos abertos!',
+      CameraTipTrigger.shaky => 'Isso! Bem firme',
+      _ => null,
+    };

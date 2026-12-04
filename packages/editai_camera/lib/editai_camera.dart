@@ -113,6 +113,7 @@ class EditaiSceneInfo {
     required this.faces,
     this.faceArea,
     this.eyesClosed,
+    this.eyeClosure,
     this.horizonDegrees,
   });
 
@@ -130,6 +131,7 @@ class EditaiSceneInfo {
       faces: (m['faces'] as num?)?.toInt() ?? 0,
       faceArea: (m['faceArea'] as num?)?.toDouble(),
       eyesClosed: m['eyesClosed'] as bool?,
+      eyeClosure: (m['eyeClosure'] as num?)?.toDouble(),
       horizonDegrees: (m['horizon'] as num?)?.toDouble(),
     );
   }
@@ -145,6 +147,9 @@ class EditaiSceneInfo {
 
   /// Alguém de olhos fechados (null = não deu para saber).
   final bool? eyesClosed;
+
+  /// Quanto os olhos estão fechados no pior rosto (0 aberto – 1 fechado).
+  final double? eyeClosure;
 
   /// Inclinação do horizonte na imagem, em graus (só iOS, câmera traseira).
   final double? horizonDegrees;
@@ -224,13 +229,18 @@ class EditaiCamera {
   ///
   /// [maxResolution]: usa a maior resolução do sensor (ex.: 48 MP).
   /// Sem ela, usa ~12–24 MP (mais rápido e arquivos menores).
+  ///
+  /// [faceModelPath]: caminho do `face_landmarker.task` do MediaPipe no
+  /// disco. No iOS ele detecta olhos fechados com precisão.
   static Future<EditaiCameraPreview> open({
     required bool front,
     bool maxResolution = false,
+    String? faceModelPath,
   }) async {
     final m = await _invoke<Map>('open', {
       'front': front,
       'maxResolution': maxResolution,
+      'faceModelPath': faceModelPath,
     });
     if (m == null) throw EditaiCameraException('open_failed');
     return EditaiCameraPreview.fromMap(m);

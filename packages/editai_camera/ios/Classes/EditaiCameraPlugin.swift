@@ -49,6 +49,7 @@ public class EditaiCameraPlugin: NSObject, FlutterPlugin, FlutterStreamHandler {
     case "open":
       let front = args["front"] as? Bool ?? false
       let maxResolution = args["maxResolution"] as? Bool ?? false
+      let faceModelPath = args["faceModelPath"] as? String
       ensurePermission { [weak self] granted in
         guard let self = self else { return }
         guard granted else {
@@ -65,6 +66,7 @@ public class EditaiCameraPlugin: NSObject, FlutterPlugin, FlutterStreamHandler {
             self?.eventSink?(payload)
           }
         }
+        session.sceneAnalyzer.configureBlink(modelPath: faceModelPath)
         session.sceneAnalyzer.onScene = { [weak self] scene in
           DispatchQueue.main.async { self?.eventSink?(scene) }
         }

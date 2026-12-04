@@ -19,24 +19,7 @@ class CameraTipCard extends StatelessWidget {
   final CameraTip tip;
   final VoidCallback onClose;
 
-  IconData get _icon => switch (tip.trigger) {
-        CameraTipTrigger.tilted => Icons.straighten_rounded,
-        CameraTipTrigger.tooDark => Icons.wb_sunny_outlined,
-        CameraTipTrigger.faceDark => Icons.face_retouching_natural,
-        CameraTipTrigger.backlit => Icons.flare_rounded,
-        CameraTipTrigger.shaky => Icons.back_hand_outlined,
-        CameraTipTrigger.horizonTilted => Icons.landscape_rounded,
-        CameraTipTrigger.eyesClosed => Icons.visibility_off_rounded,
-        CameraTipTrigger.sceneChild => Icons.child_care_rounded,
-        CameraTipTrigger.scenePet => Icons.pets_rounded,
-        CameraTipTrigger.sceneFood => Icons.restaurant_rounded,
-        CameraTipTrigger.sceneSunset => Icons.wb_twilight_rounded,
-        CameraTipTrigger.sceneLandscape => Icons.terrain_rounded,
-        CameraTipTrigger.sceneDocument => Icons.description_rounded,
-        CameraTipTrigger.sceneFlower => Icons.local_florist_rounded,
-        CameraTipTrigger.scenePortrait => Icons.person_rounded,
-        CameraTipTrigger.sceneSelfie => Icons.face_rounded,
-      };
+  IconData get _icon => cameraTipIcon(tip.trigger);
 
   /// Aulas por cena aparecem como "Dica do fotógrafo"; problemas não.
   String? get _badge => tip.trigger.isLesson ? 'DICA DO FOTÓGRAFO' : null;
@@ -127,3 +110,23 @@ class CameraTipCard extends StatelessWidget {
     );
   }
 }
+
+/// Ícone de cada dica.
+IconData cameraTipIcon(CameraTipTrigger trigger) => switch (trigger) {
+      CameraTipTrigger.tilted => Icons.straighten_rounded,
+      CameraTipTrigger.tooDark => Icons.wb_sunny_outlined,
+      CameraTipTrigger.faceDark => Icons.face_retouching_natural,
+      CameraTipTrigger.backlit => Icons.flare_rounded,
+      CameraTipTrigger.shaky => Icons.back_hand_outlined,
+      CameraTipTrigger.horizonTilted => Icons.landscape_rounded,
+      CameraTipTrigger.eyesClosed => Icons.visibility_off_rounded,
+      CameraTipTrigger.sceneChild => Icons.child_care_rounded,
+      CameraTipTrigger.scenePet => Icons.pets_rounded,
+      CameraTipTrigger.sceneFood => Icons.restaurant_rounded,
+      CameraTipTrigger.sceneSunset => Icons.wb_twilight_rounded,
+      CameraTipTrigger.sceneLandscape => Icons.terrain_rounded,
+      CameraTipTrigger.sceneDocument => Icons.description_rounded,
+      CameraTipTrigger.sceneFlower => Icons.local_florist_rounded,
+      CameraTipTrigger.scenePortrait => Icons.person_rounded,
+      CameraTipTrigger.sceneSelfie => Icons.face_rounded,
+    };

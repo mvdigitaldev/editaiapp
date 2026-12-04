@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:io';
 
+import 'package:beauty_mediapipe/beauty_mediapipe.dart';
 import 'package:editai_camera/editai_camera.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -18,10 +19,12 @@ import '../../domain/camera_tip.dart';
 import '../../domain/scene_kind.dart';
 import '../../domain/scene_signals.dart';
 import '../../domain/tip_engine.dart';
+import '../../domain/tip_log.dart';
 import '../providers/camera_providers.dart';
 import '../widgets/camera_filter_carousel.dart';
 import '../widgets/camera_overlays.dart';
 import '../widgets/camera_tip_card.dart';
+import '../widgets/camera_tips_sheet.dart';
 import 'camera_result_page.dart';
 
 /// Argumentos da rota `/camera`.
@@ -82,6 +85,14 @@ class _CameraPageState extends ConsumerState<CameraPage>
 
   final _tts = FlutterTts();
 
+  // Histórico de dicas, elogio quando acerta e modo diagnóstico.
+  final _tipLog = TipLog();
+  int _newTips = 0;
+  String? _praise;
+  Timer? _praiseTimer;
+  bool _debug = false;
+  String? _faceModelPath;
+
   double? get _tilt => tiltFromGravity(_gx, _gy, _gz);
 
   @override
@@ -111,6 +122,7 @@ class _CameraPageState extends ConsumerState<CameraPage>
     _tickTimer?.cancel();
     _focusTimer?.cancel();
     _filterToastTimer?.cancel();
+    _praiseTimer?.cancel();
     _accelSub?.cancel();
     _gyroSub?.cancel();
     _statsSub?.cancel();
@@ -187,9 +199,16 @@ class _CameraPageState extends ConsumerState<CameraPage>
     _opening = true;
     final prefs = ref.read(cameraPreferencesProvider);
     try {
+      // Modelo de rosto do MediaPipe (olhos fechados no iOS).
+      if (_faceModelPath == null) {
+        try {
+          _faceModelPath = await MediapipeModelLoader.ensureFaceModelOnDisk();
+        } catch (_) {}
+      }
       final preview = await EditaiCamera.open(
         front: _front,
         maxResolution: prefs.maxResolution,
+        faceModelPath: _faceModelPath,
       );
       await EditaiCamera.setFlash(_flash);
       if (!mounted) {
@@ -282,10 +301,44 @@ class _CameraPageState extends ConsumerState<CameraPage>
       );
     }
 
-    if (next != _shownTip && next != null && prefs.voiceEnabled) {
-      _speak(_tipFor(next));
+    final previous = _shownTip;
+    final resolved = _tipEngine.takeResolved();
+    if (next != previous) {
+      if (previous != null) {
+        if (resolved == previous) {
+          _tipLog.resolved(previous);
+          _showPraise(previous);
+        } else if (previous.isLesson) {
+          _tipLog.seen(previous);
+        }
+      }
+      if (next != null) {
+        _tipLog.shown(next, DateTime.now());
+        _newTips++;
+        if (prefs.voiceEnabled) _speak(_tipFor(next));
+      }
     }
+    _lastSceneKind = sceneKind;
     setState(() => _shownTip = next);
+  }
+
+  SceneKind? _lastSceneKind;
+
+  /// "✓ Isso! Celular reto" por um instante quando a pessoa acerta.
+  void _showPraise(CameraTipTrigger t) {
+    final text = resolvedMessage(t);
+    if (text == null) return;
+    HapticFeedback.lightImpact();
+    _praise = text;
+    _praiseTimer?.cancel();
+    _praiseTimer = Timer(const Duration(milliseconds: 1600), () {
+      if (mounted) setState(() => _praise = null);
+    });
+  }
+
+  void _openTips() {
+    setState(() => _newTips = 0);
+    showCameraTipsSheet(context, entries: _tipLog.entries);
   }
 
   CameraTip _tipFor(CameraTipTrigger t) {
@@ -370,6 +423,8 @@ class _CameraPageState extends ConsumerState<CameraPage>
   Future<void> _capture(List<FilterPreset> filters) async {
     if (_preview == null || _capturing) return;
     final prefs = ref.read(cameraPreferencesProvider);
+    final photoTips = _tipLog.sinceLastPhoto;
+    _tipLog.markPhoto(DateTime.now());
     setState(() => _capturing = true);
     HapticFeedback.mediumImpact();
 
@@ -415,6 +470,7 @@ class _CameraPageState extends ConsumerState<CameraPage>
           useMode: widget.args.returnPhotoPath,
           aestheticsScore:
               aesthetics?.isUtility == true ? null : aesthetics?.score,
+          tips: photoTips,
         ),
       ),
     );
@@ -450,6 +506,9 @@ class _CameraPageState extends ConsumerState<CameraPage>
                 showFlash: _preview?.hasFlash ?? false,
                 prefs: prefs,
                 megapixels: _preview?.photoMegapixels,
+                newTips: _newTips,
+                onTips: _openTips,
+                onTipsLongPress: () => setState(() => _debug = !_debug),
                 onClose: () => Navigator.of(context).maybePop(),
                 onFlash: _toggleFlash,
                 onQualityChanged: _reopenWithNewQuality,
@@ -584,6 +643,7 @@ class _CameraPageState extends ConsumerState<CameraPage>
                                 key: ValueKey(tip.trigger),
                                 tip: tip,
                                 onClose: () {
+                                  _tipLog.closed(tip.trigger);
                                   _tipEngine.dismiss(DateTime.now());
                                   _tts.stop();
                                   setState(() => _shownTip = null);
@@ -608,6 +668,46 @@ class _CameraPageState extends ConsumerState<CameraPage>
                         ),
                       ),
                     ),
+                    if (_praise != null && tip == null)
+                      Positioned(
+                        top: 16,
+                        left: 0,
+                        right: 0,
+                        child: Center(
+                          child: Semantics(
+                            liveRegion: true,
+                            child: Container(
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 18,
+                                vertical: 10,
+                              ),
+                              decoration: BoxDecoration(
+                                color: const Color(0xFF16A34A),
+                                borderRadius: BorderRadius.circular(30),
+                              ),
+                              child: Text(
+                                '✓ $_praise',
+                                style: BrandVisual.title(
+                                  size: 19,
+                                  color: Colors.white,
+                                ),
+                              ),
+                            ),
+                          ),
+                        ),
+                      ),
+                    if (_debug)
+                      Positioned(
+                        left: 8,
+                        bottom: 70,
+                        child: _DebugPanel(
+                          scene: _scene,
+                          kind: _lastSceneKind,
+                          luma: _luma,
+                          tilt: tilt,
+                          shake: _shake,
+                        ),
+                      ),
                     if (_capturing)
                       Container(
                         color: Colors.black.withValues(alpha: 0.35),
@@ -642,6 +742,9 @@ class _TopBar extends ConsumerWidget {
     required this.showFlash,
     required this.prefs,
     required this.megapixels,
+    required this.newTips,
+    required this.onTips,
+    required this.onTipsLongPress,
     required this.onClose,
     required this.onFlash,
     required this.onQualityChanged,
@@ -651,6 +754,9 @@ class _TopBar extends ConsumerWidget {
   final bool showFlash;
   final CameraPreferences prefs;
   final double? megapixels;
+  final int newTips;
+  final VoidCallback onTips;
+  final VoidCallback onTipsLongPress;
   final VoidCallback onClose;
   final VoidCallback onFlash;
   final VoidCallback onQualityChanged;
@@ -700,26 +806,38 @@ class _TopBar extends ConsumerWidget {
               ),
             ),
           const Spacer(),
-          TextButton.icon(
-            onPressed: notifier.toggleTips,
-            style: TextButton.styleFrom(
-              foregroundColor:
-                  prefs.tipsEnabled ? const Color(0xFFFFC83D) : Colors.white70,
-              minimumSize: const Size(48, 48),
-            ),
-            icon: Icon(
-              prefs.tipsEnabled
-                  ? Icons.lightbulb_rounded
-                  : Icons.lightbulb_outline_rounded,
-            ),
-            label: Text(
-              prefs.tipsEnabled ? 'Dicas' : 'Sem dicas',
-              style: BrandVisual.text(
-                size: 15,
-                weight: FontWeight.w700,
-                color: prefs.tipsEnabled
-                    ? const Color(0xFFFFC83D)
-                    : Colors.white70,
+          // "Dicas": abre a aba com as dicas que apareceram.
+          // Segurar o botão liga o modo diagnóstico (o que a IA está vendo).
+          GestureDetector(
+            onLongPress: onTipsLongPress,
+            child: Badge(
+              isLabelVisible: newTips > 0,
+              label: Text('$newTips'),
+              backgroundColor: const Color(0xFFEF4444),
+              offset: const Offset(-4, 4),
+              child: TextButton.icon(
+                onPressed: onTips,
+                style: TextButton.styleFrom(
+                  foregroundColor: prefs.tipsEnabled
+                      ? const Color(0xFFFFC83D)
+                      : Colors.white70,
+                  minimumSize: const Size(48, 48),
+                ),
+                icon: Icon(
+                  prefs.tipsEnabled
+                      ? Icons.lightbulb_rounded
+                      : Icons.lightbulb_outline_rounded,
+                ),
+                label: Text(
+                  'Dicas',
+                  style: BrandVisual.text(
+                    size: 15,
+                    weight: FontWeight.w700,
+                    color: prefs.tipsEnabled
+                        ? const Color(0xFFFFC83D)
+                        : Colors.white70,
+                  ),
+                ),
               ),
             ),
           ),
@@ -1016,6 +1134,64 @@ class _CameraMessage extends StatelessWidget {
               ),
             ],
           ],
+        ),
+      ),
+    );
+  }
+}
+
+/// Modo diagnóstico: mostra o que a IA está vendo (para ajustar as dicas).
+class _DebugPanel extends StatelessWidget {
+  const _DebugPanel({
+    required this.scene,
+    required this.kind,
+    required this.luma,
+    required this.tilt,
+    required this.shake,
+  });
+
+  final EditaiSceneInfo? scene;
+  final SceneKind? kind;
+  final EditaiFrameStats? luma;
+  final double? tilt;
+  final double shake;
+
+  @override
+  Widget build(BuildContext context) {
+    final s = scene;
+    final face = s?.faceArea;
+    final eyes = s?.eyeClosure;
+    final lines = <String>[
+      'cena: ${kind?.name ?? '-'}',
+      if (s != null)
+        for (final l in s.labels.take(4))
+          '  ${l.id} ${(l.confidence * 100).round()}%',
+      'rostos: ${s?.faces ?? 0}'
+          '${face != null ? ' (${(face * 100).toStringAsFixed(1)}%)' : ''}',
+      'olhos fechados: ${eyes != null ? '${(eyes * 100).round()}%' : '-'}'
+          '${s?.eyesClosed == true ? ' SIM' : ''}',
+      'horizonte: ${s?.horizonDegrees?.toStringAsFixed(1) ?? '-'}°',
+      'nível: ${tilt?.toStringAsFixed(1) ?? '-'}°  '
+          'tremor: ${shake.toStringAsFixed(2)}',
+      if (luma != null)
+        'luz: ${luma!.mean.round()} centro ${luma!.center.round()} '
+            'borda ${luma!.edge.round()}',
+    ];
+    return IgnorePointer(
+      child: Container(
+        padding: const EdgeInsets.all(8),
+        decoration: BoxDecoration(
+          color: Colors.black.withValues(alpha: 0.7),
+          borderRadius: BorderRadius.circular(8),
+        ),
+        child: Text(
+          lines.join('\n'),
+          style: const TextStyle(
+            color: Color(0xFF86EFAC),
+            fontSize: 12,
+            fontFamily: 'Menlo',
+            height: 1.3,
+          ),
         ),
       ),
     );
