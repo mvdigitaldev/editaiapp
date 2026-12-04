@@ -97,8 +97,8 @@ object Beauty {
                 rightEye = pts(FaceContour.RIGHT_EYE),
                 leftBrow = pts(FaceContour.LEFT_EYEBROW_TOP) + pts(FaceContour.LEFT_EYEBROW_BOTTOM).reversed(),
                 rightBrow = pts(FaceContour.RIGHT_EYEBROW_TOP) + pts(FaceContour.RIGHT_EYEBROW_BOTTOM).reversed(),
-                outerLips = pts(FaceContour.UPPER_LIP_TOP) + pts(FaceContour.LOWER_lbOTTOM),
-                innerLips = pts(FaceContour.UPPER_lbOTTOM) + pts(FaceContour.LOWER_LIP_TOP),
+                outerLips = pts(FaceContour.UPPER_LIP_TOP) + pts(FaceContour.LOWER_LIP_BOTTOM),
+                innerLips = pts(FaceContour.UPPER_LIP_BOTTOM) + pts(FaceContour.LOWER_LIP_TOP),
             )
         } catch (_: Exception) {
             return null
