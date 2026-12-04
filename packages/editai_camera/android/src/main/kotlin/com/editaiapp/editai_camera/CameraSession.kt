@@ -46,7 +46,10 @@ class CameraSession(
     private val activityProvider: () -> Activity?,
     private val textures: TextureRegistry,
     private val onStats: (Map<String, Any>) -> Unit,
+    onScene: (Map<String, Any?>) -> Unit,
 ) : LifecycleOwner {
+
+    private val sceneAnalyzer = SceneAnalyzer(onScene)
 
     private val lifecycleRegistry = LifecycleRegistry(this)
     override val lifecycle: Lifecycle get() = lifecycleRegistry
@@ -176,6 +179,7 @@ class CameraSession(
             .setBackpressureStrategy(ImageAnalysis.STRATEGY_KEEP_ONLY_LATEST)
             .build()
         analysis.setAnalyzer(analysisExecutor) { image ->
+            var handedOff = false
             try {
                 val now = System.currentTimeMillis()
                 if (now - lastStats > 330) {
@@ -184,8 +188,10 @@ class CameraSession(
                     LumaStats.compute(plane.buffer, image.width, image.height, plane.rowStride, plane.pixelStride)
                         ?.let(onStats)
                 }
+                // ML Kit fecha o frame quando terminar.
+                handedOff = sceneAnalyzer.submit(image)
             } finally {
-                image.close()
+                if (!handedOff) image.close()
             }
         }
 
@@ -319,6 +325,7 @@ class CameraSession(
             }
             surfaceProducer?.release()
             surfaceProducer = null
+            sceneAnalyzer.close()
             analysisExecutor.shutdown()
             io.shutdown()
         }

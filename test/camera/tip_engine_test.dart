@@ -2,6 +2,7 @@ import 'dart:typed_data';
 
 import 'package:editaiapp/features/camera/domain/camera_tip.dart';
 import 'package:editaiapp/features/camera/domain/luma_analyzer.dart';
+import 'package:editaiapp/features/camera/domain/scene_kind.dart';
 import 'package:editaiapp/features/camera/domain/scene_signals.dart';
 import 'package:editaiapp/features/camera/domain/tip_engine.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -128,5 +129,108 @@ void main() {
       () => CameraTip.fromJson({'trigger_key': 'novo', 'title': 'x'}),
       throwsFormatException,
     );
+  });
+
+  group('classifyScene', () {
+    test('criança vence pessoa genérica', () {
+      expect(
+        classifyScene(
+          labels: [
+            (id: 'people', confidence: 0.9),
+            (id: 'child', confidence: 0.6)
+          ],
+          faces: 1,
+          faceArea: 0.05,
+          isFrontCamera: false,
+        ),
+        SceneKind.child,
+      );
+    });
+
+    test('rótulos do ML Kit (maiúsculas) também valem', () {
+      expect(
+        classifyScene(
+          labels: [(id: 'Dog', confidence: 0.8)],
+          faces: 0,
+          isFrontCamera: false,
+        ),
+        SceneKind.pet,
+      );
+    });
+
+    test('rosto na frontal = selfie; na traseira = retrato', () {
+      expect(
+        classifyScene(labels: const [], faces: 1, isFrontCamera: true),
+        SceneKind.selfie,
+      );
+      expect(
+        classifyScene(
+          labels: const [],
+          faces: 1,
+          faceArea: 0.05,
+          isFrontCamera: false,
+        ),
+        SceneKind.portrait,
+      );
+    });
+
+    test('confiança baixa é ignorada', () {
+      expect(
+        classifyScene(
+          labels: [(id: 'food', confidence: 0.1)],
+          faces: 0,
+          isFrontCamera: false,
+        ),
+        isNull,
+      );
+    });
+  });
+
+  group('aulas por cena', () {
+    test('aparece, some sozinha e não repete logo', () {
+      final e = TipEngine();
+      const s = SceneSignals(scene: SceneKind.food);
+      e.update(s, at(0));
+      expect(e.update(s, at(1300)), CameraTipTrigger.sceneFood);
+      expect(e.update(s, at(5000)), CameraTipTrigger.sceneFood);
+      expect(e.update(s, at(8400)), isNull); // passou 7s: some
+      expect(e.update(s, at(60000)), isNull); // em cooldown
+    });
+
+    test('problema novo passa na frente da aula', () {
+      final e = TipEngine();
+      e.update(const SceneSignals(scene: SceneKind.child), at(0));
+      expect(
+        e.update(const SceneSignals(scene: SceneKind.child), at(1300)),
+        CameraTipTrigger.sceneChild,
+      );
+      const tilted = SceneSignals(scene: SceneKind.child, tiltDegrees: 8);
+      e.update(tilted, at(1400));
+      expect(e.update(tilted, at(2700)), CameraTipTrigger.tilted);
+    });
+
+    test('horizonte torto só em paisagem', () {
+      final e = TipEngine();
+      expect(
+        e.activeTriggers(
+          const SceneSignals(scene: SceneKind.landscape, horizonDegrees: 6),
+        ),
+        contains(CameraTipTrigger.horizonTilted),
+      );
+      expect(
+        e.activeTriggers(
+          const SceneSignals(scene: SceneKind.food, horizonDegrees: 6),
+        ),
+        isNot(contains(CameraTipTrigger.horizonTilted)),
+      );
+    });
+
+    test('olhos fechados', () {
+      final e = TipEngine();
+      expect(
+        e.activeTriggers(const SceneSignals(eyesClosed: true)),
+        contains(CameraTipTrigger.eyesClosed),
+      );
+    });
   });
 }

@@ -1,4 +1,5 @@
 import 'camera_tip.dart';
+import 'scene_kind.dart';
 import 'scene_signals.dart';
 
 /// Decide qual dica (no máximo uma) mostrar, sem "piscar" na tela.
@@ -7,7 +8,9 @@ import 'scene_signals.dart';
 /// - uma situação precisa durar [showAfter] para a dica aparecer;
 /// - a dica some quando a situação some por [hideAfter];
 /// - se a pessoa fecha no X, aquela dica fica quieta por [dismissCooldown];
-/// - prioridade pela ordem de [CameraTipTrigger].
+/// - prioridade pela ordem de [CameraTipTrigger];
+/// - aulas por cena ([CameraTipTrigger.isLesson]) ficam [lessonDuration] na
+///   tela, somem sozinhas e só voltam depois de [lessonCooldown].
 class TipEngine {
   TipEngine({
     this.showAfter = const Duration(milliseconds: 1200),
@@ -17,7 +20,14 @@ class TipEngine {
     this.tiltOkDegrees = 1.5,
     this.darkLuma = 50,
     this.shakyThreshold = 0.35,
+    this.lessonDuration = const Duration(seconds: 7),
+    this.lessonCooldown = const Duration(minutes: 10),
+    this.horizonThresholdDegrees = 3,
   });
+
+  final Duration lessonDuration;
+  final Duration lessonCooldown;
+  final double horizonThresholdDegrees;
 
   final Duration showAfter;
   final Duration hideAfter;
@@ -36,6 +46,7 @@ class TipEngine {
   final Map<CameraTipTrigger, DateTime> _dismissedAt = {};
   CameraTipTrigger? _current;
   DateTime? _currentClearSince;
+  DateTime? _currentShownAt;
 
   CameraTipTrigger? get current => _current;
 
@@ -51,6 +62,26 @@ class TipEngine {
       }
     }
 
+    // Aula por cena: some sozinha depois de um tempo.
+    final shownAt = _currentShownAt;
+    if (_current != null &&
+        _current!.isLesson &&
+        shownAt != null &&
+        now.difference(shownAt) >= lessonDuration) {
+      dismiss(now);
+    }
+
+    // Um problema novo tem prioridade sobre uma aula na tela.
+    if (_current != null && _current!.isLesson) {
+      final problem = _firstReady(now, onlyProblems: true);
+      if (problem != null) {
+        _current = problem;
+        _currentShownAt = now;
+        _currentClearSince = null;
+        return problem;
+      }
+    }
+
     // Mantém a dica atual enquanto a situação continua (ou até sumir de vez).
     if (_current != null) {
       if (active.contains(_current)) {
@@ -63,14 +94,24 @@ class TipEngine {
       _currentClearSince = null;
     }
 
+    final next = _firstReady(now);
+    if (next != null) {
+      _current = next;
+      _currentShownAt = now;
+    }
+    return next;
+  }
+
+  CameraTipTrigger? _firstReady(DateTime now, {bool onlyProblems = false}) {
     for (final t in CameraTipTrigger.values) {
+      if (onlyProblems && t.isLesson) continue;
       final since = _activeSince[t];
       if (since == null || now.difference(since) < showAfter) continue;
       final dismissed = _dismissedAt[t];
-      if (dismissed != null && now.difference(dismissed) < dismissCooldown) {
+      final cooldown = t.isLesson ? lessonCooldown : dismissCooldown;
+      if (dismissed != null && now.difference(dismissed) < cooldown) {
         continue;
       }
-      _current = t;
       return t;
     }
     return null;
@@ -84,12 +125,14 @@ class TipEngine {
     _activeSince.remove(t);
     _current = null;
     _currentClearSince = null;
+    _currentShownAt = null;
   }
 
   void reset() {
     _activeSince.clear();
     _current = null;
     _currentClearSince = null;
+    _currentShownAt = null;
   }
 
   /// Situações presentes agora (sem tempo mínimo nem cooldown).
@@ -119,6 +162,34 @@ class TipEngine {
     }
 
     if (s.shakiness > shakyThreshold) result.add(CameraTipTrigger.shaky);
+
+    if (s.eyesClosed) result.add(CameraTipTrigger.eyesClosed);
+
+    // Horizonte torto na imagem com o celular reto (ex.: mar inclinado).
+    final horizon = s.horizonDegrees?.abs();
+    final isOutdoor =
+        s.scene == SceneKind.landscape || s.scene == SceneKind.sunset;
+    if (isOutdoor &&
+        horizon != null &&
+        horizon > horizonThresholdDegrees &&
+        horizon < 20 &&
+        !result.contains(CameraTipTrigger.tilted)) {
+      result.add(CameraTipTrigger.horizonTilted);
+    }
+
+    final lesson = switch (s.scene) {
+      SceneKind.child => CameraTipTrigger.sceneChild,
+      SceneKind.pet => CameraTipTrigger.scenePet,
+      SceneKind.food => CameraTipTrigger.sceneFood,
+      SceneKind.sunset => CameraTipTrigger.sceneSunset,
+      SceneKind.landscape => CameraTipTrigger.sceneLandscape,
+      SceneKind.document => CameraTipTrigger.sceneDocument,
+      SceneKind.flower => CameraTipTrigger.sceneFlower,
+      SceneKind.portrait => CameraTipTrigger.scenePortrait,
+      SceneKind.selfie => CameraTipTrigger.sceneSelfie,
+      null => null,
+    };
+    if (lesson != null) result.add(lesson);
 
     return result;
   }

@@ -136,9 +136,13 @@ class EditaiCameraPlugin :
                         return@ensurePermission
                     }
                     closeSession()
-                    val newSession = CameraSession(context, { activity }, textures) { stats ->
-                        main.post { eventSink?.success(stats + ("type" to "stats")) }
-                    }
+                    val newSession = CameraSession(
+                        context,
+                        { activity },
+                        textures,
+                        onStats = { stats -> main.post { eventSink?.success(stats + ("type" to "stats")) } },
+                        onScene = { scene -> main.post { eventSink?.success(scene) } },
+                    )
                     session = newSession
                     newSession.open(front, maxResolution) { info, code, message ->
                         if (info != null) {

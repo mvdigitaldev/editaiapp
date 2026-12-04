@@ -65,6 +65,9 @@ public class EditaiCameraPlugin: NSObject, FlutterPlugin, FlutterStreamHandler {
             self?.eventSink?(payload)
           }
         }
+        session.sceneAnalyzer.onScene = { [weak self] scene in
+          DispatchQueue.main.async { self?.eventSink?(scene) }
+        }
         session.open { outcome in
           DispatchQueue.main.async {
             switch outcome {

@@ -1,5 +1,7 @@
 import 'dart:math' as math;
 
+import 'scene_kind.dart';
+
 /// Leitura instantânea da cena, calculada a partir dos sensores e da imagem.
 class SceneSignals {
   const SceneSignals({
@@ -9,6 +11,9 @@ class SceneSignals {
     this.edgeLuma,
     this.shakiness = 0,
     this.isFrontCamera = false,
+    this.scene,
+    this.eyesClosed = false,
+    this.horizonDegrees,
   });
 
   /// Quanto o celular está fora do nível, em graus (0 = reto).
@@ -29,6 +34,15 @@ class SceneSignals {
   final double shakiness;
 
   final bool isFrontCamera;
+
+  /// O que a IA acha que está sendo fotografado.
+  final SceneKind? scene;
+
+  /// Alguém de olhos fechados.
+  final bool eyesClosed;
+
+  /// Inclinação do horizonte na imagem (Vision, iOS).
+  final double? horizonDegrees;
 }
 
 /// Converte a gravidade do acelerômetro no desvio do nível, em graus.

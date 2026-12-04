@@ -25,7 +25,21 @@ class CameraTipCard extends StatelessWidget {
         CameraTipTrigger.faceDark => Icons.face_retouching_natural,
         CameraTipTrigger.backlit => Icons.flare_rounded,
         CameraTipTrigger.shaky => Icons.back_hand_outlined,
+        CameraTipTrigger.horizonTilted => Icons.landscape_rounded,
+        CameraTipTrigger.eyesClosed => Icons.visibility_off_rounded,
+        CameraTipTrigger.sceneChild => Icons.child_care_rounded,
+        CameraTipTrigger.scenePet => Icons.pets_rounded,
+        CameraTipTrigger.sceneFood => Icons.restaurant_rounded,
+        CameraTipTrigger.sceneSunset => Icons.wb_twilight_rounded,
+        CameraTipTrigger.sceneLandscape => Icons.terrain_rounded,
+        CameraTipTrigger.sceneDocument => Icons.description_rounded,
+        CameraTipTrigger.sceneFlower => Icons.local_florist_rounded,
+        CameraTipTrigger.scenePortrait => Icons.person_rounded,
+        CameraTipTrigger.sceneSelfie => Icons.face_rounded,
       };
+
+  /// Aulas por cena aparecem como "Dica do fotógrafo"; problemas não.
+  String? get _badge => tip.trigger.isLesson ? 'DICA DO FOTÓGRAFO' : null;
 
   @override
   Widget build(BuildContext context) {
@@ -61,6 +75,18 @@ class CameraTipCard extends StatelessWidget {
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
+                        if (_badge != null)
+                          Padding(
+                            padding: const EdgeInsets.only(bottom: 2),
+                            child: Text(
+                              _badge!,
+                              style: BrandVisual.text(
+                                size: 13,
+                                weight: FontWeight.w800,
+                                color: const Color(0xFFFFC83D),
+                              ),
+                            ),
+                          ),
                         Text(
                           tip.title,
                           style: BrandVisual.title(

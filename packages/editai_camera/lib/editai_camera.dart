@@ -106,16 +106,73 @@ class EditaiFrameStats {
   final double edge;
 }
 
+/// O que a IA do aparelho (Vision no iOS, ML Kit no Android) viu na cena.
+class EditaiSceneInfo {
+  const EditaiSceneInfo({
+    required this.labels,
+    required this.faces,
+    this.faceArea,
+    this.eyesClosed,
+    this.horizonDegrees,
+  });
+
+  factory EditaiSceneInfo.fromMap(Map<dynamic, dynamic> m) {
+    final raw = (m['labels'] as List?) ?? const [];
+    return EditaiSceneInfo(
+      labels: [
+        for (final l in raw)
+          if (l is Map)
+            (
+              id: (l['id'] as String? ?? '').toLowerCase(),
+              confidence: (l['confidence'] as num?)?.toDouble() ?? 0,
+            ),
+      ],
+      faces: (m['faces'] as num?)?.toInt() ?? 0,
+      faceArea: (m['faceArea'] as num?)?.toDouble(),
+      eyesClosed: m['eyesClosed'] as bool?,
+      horizonDegrees: (m['horizon'] as num?)?.toDouble(),
+    );
+  }
+
+  /// Categorias (minúsculas) com confiança 0–1, da mais provável à menos.
+  final List<({String id, double confidence})> labels;
+
+  /// Quantos rostos aparecem.
+  final int faces;
+
+  /// Área do maior rosto em relação à imagem (0–1).
+  final double? faceArea;
+
+  /// Alguém de olhos fechados (null = não deu para saber).
+  final bool? eyesClosed;
+
+  /// Inclinação do horizonte na imagem, em graus (só iOS, câmera traseira).
+  final double? horizonDegrees;
+}
+
+/// Nota estética da foto (iOS 18+).
+class EditaiAesthetics {
+  const EditaiAesthetics({required this.score, required this.isUtility});
+
+  /// -1 (ruim) a 1 (ótima).
+  final double score;
+
+  /// Foto "utilitária" (documento, print, recibo): a nota não se aplica.
+  final bool isUtility;
+}
+
 class EditaiPhoto {
   const EditaiPhoto({
     required this.path,
     required this.width,
     required this.height,
+    this.aesthetics,
   });
 
   final String path;
   final int width;
   final int height;
+  final EditaiAesthetics? aesthetics;
 
   double get megapixels => width * height / 1e6;
 }
@@ -127,13 +184,24 @@ class EditaiCamera {
   static const _events = EventChannel('com.editaiapp/editai_camera/events');
 
   static Stream<EditaiFrameStats>? _stats;
+  static Stream<EditaiSceneInfo>? _scene;
+  static Stream<dynamic>? _raw;
+
+  static Stream<dynamic> get _eventStream =>
+      _raw ??= _events.receiveBroadcastStream().asBroadcastStream();
+
+  /// O que está sendo fotografado (~1 vez por segundo).
+  static Stream<EditaiSceneInfo> get scene {
+    return _scene ??= _eventStream
+        .where((e) => e is Map && e['type'] == 'scene')
+        .map((e) => EditaiSceneInfo.fromMap(e as Map))
+        .asBroadcastStream();
+  }
 
   /// Brilho da cena ~3 vezes por segundo (enquanto a câmera está aberta).
   static Stream<EditaiFrameStats> get frameStats {
-    return _stats ??= _events
-        .receiveBroadcastStream()
-        .where((e) => e is Map && e['type'] == 'stats')
-        .map((e) {
+    return _stats ??=
+        _eventStream.where((e) => e is Map && e['type'] == 'stats').map((e) {
       final m = e as Map;
       return EditaiFrameStats(
         mean: (m['mean'] as num).toDouble(),
@@ -195,10 +263,17 @@ class EditaiCamera {
       'clarity': clarity.clamp(0.0, 1.0),
     });
     if (m == null) throw EditaiCameraException('capture_failed');
+    final a = m['aesthetics'];
     return EditaiPhoto(
       path: m['path'] as String,
       width: (m['width'] as num).toInt(),
       height: (m['height'] as num).toInt(),
+      aesthetics: a is Map
+          ? EditaiAesthetics(
+              score: (a['score'] as num).toDouble(),
+              isUtility: a['isUtility'] as bool? ?? false,
+            )
+          : null,
     );
   }
 

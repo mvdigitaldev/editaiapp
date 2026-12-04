@@ -12,6 +12,7 @@ final class EditaiCameraSession: NSObject, FlutterTexture,
 
   let isFront: Bool
   var onStats: (([String: Double]) -> Void)?
+  let sceneAnalyzer = SceneAnalyzer()
 
   private let maxResolution: Bool
   private let registry: FlutterTextureRegistry
@@ -354,11 +355,15 @@ final class EditaiCameraSession: NSObject, FlutterTexture,
     let url = FileManager.default.temporaryDirectory.appendingPathComponent(
       "editai_camera_\(Int(Date().timeIntervalSince1970 * 1000)).jpg")
     try jpeg.write(to: url)
-    return [
+    var result: [String: Any] = [
       "path": url.path,
       "width": Int(image.extent.width),
       "height": Int(image.extent.height),
     ]
+    if let score = SceneAnalyzer.aestheticsScore(of: image) {
+      result["aesthetics"] = score
+    }
+    return result
   }
 
   /// "Clareza" no estilo das câmeras profissionais: contraste local (máscara
@@ -410,6 +415,7 @@ final class EditaiCameraSession: NSObject, FlutterTexture,
       lastStatsTime = now
       onStats?(stats)
     }
+    sceneAnalyzer.submit(buffer, isFront: isFront)
   }
 
   /// Brilho médio (0–255) da imagem, do centro (40%×40%) e da borda.

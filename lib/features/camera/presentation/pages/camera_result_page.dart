@@ -20,10 +20,14 @@ class CameraResultPage extends ConsumerStatefulWidget {
     super.key,
     required this.imagePath,
     this.useMode = false,
+    this.aestheticsScore,
   });
 
   final String imagePath;
   final bool useMode;
+
+  /// Nota da IA da Apple para a foto (-1 a 1). Null quando indisponível.
+  final double? aestheticsScore;
 
   @override
   ConsumerState<CameraResultPage> createState() => _CameraResultPageState();
@@ -153,6 +157,13 @@ class _CameraResultPageState extends ConsumerState<CameraResultPage> {
                         ),
                       ),
                     ),
+                    if (widget.aestheticsScore != null)
+                      Positioned(
+                        left: 12,
+                        right: 12,
+                        bottom: 12,
+                        child: _ScoreCard(score: widget.aestheticsScore!),
+                      ),
                     if (_qualityLabel != null)
                       Positioned(
                         top: 12,
@@ -307,6 +318,73 @@ class _BigButton extends StatelessWidget {
             size: 18,
             weight: FontWeight.w800,
             color: Colors.white,
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// Avaliação simples da foto, em linguagem de gente.
+class _ScoreCard extends StatelessWidget {
+  const _ScoreCard({required this.score});
+
+  final double score;
+
+  @override
+  Widget build(BuildContext context) {
+    final (icon, color, title, message) = score >= 0.35
+        ? (
+            Icons.star_rounded,
+            const Color(0xFF22C55E),
+            'Ótima foto!',
+            'Luz, foco e enquadramento estão muito bons.',
+          )
+        : score >= -0.05
+            ? (
+                Icons.thumb_up_alt_rounded,
+                const Color(0xFF0EA5E9),
+                'Boa foto',
+                'Dá para salvar. Com mais luz, fica ainda melhor.',
+              )
+            : (
+                Icons.lightbulb_rounded,
+                const Color(0xFFFFC83D),
+                'Dá para melhorar',
+                'Tente de novo com mais luz e o celular firme.',
+              );
+
+    return Semantics(
+      liveRegion: true,
+      label: '$title $message',
+      child: Container(
+        padding: const EdgeInsets.fromLTRB(14, 10, 14, 10),
+        decoration: BoxDecoration(
+          color: Colors.black.withValues(alpha: 0.7),
+          borderRadius: BorderRadius.circular(16),
+        ),
+        child: ExcludeSemantics(
+          child: Row(
+            children: [
+              Icon(icon, color: color, size: 30),
+              const SizedBox(width: 12),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Text(
+                      title,
+                      style: BrandVisual.title(size: 19, color: color),
+                    ),
+                    Text(
+                      message,
+                      style: BrandVisual.text(size: 15, color: Colors.white),
+                    ),
+                  ],
+                ),
+              ),
+            ],
           ),
         ),
       ),

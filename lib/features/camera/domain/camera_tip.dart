@@ -3,16 +3,33 @@
 /// A ordem do enum é a prioridade: quando duas situações acontecem ao mesmo
 /// tempo, a que vem primeiro ganha (uma dica por vez).
 enum CameraTipTrigger {
+  // Problemas (aparecem enquanto o problema existe).
   tilted('tilted'),
+  horizonTilted('horizon_tilted'),
   tooDark('too_dark'),
   faceDark('face_dark'),
   backlit('backlit'),
-  shaky('shaky');
+  eyesClosed('eyes_closed'),
+  shaky('shaky'),
+
+  // Aulas rápidas por tipo de cena (aparecem uma vez e somem sozinhas).
+  sceneChild('scene_child'),
+  scenePet('scene_pet'),
+  sceneFood('scene_food'),
+  sceneSunset('scene_sunset'),
+  sceneLandscape('scene_landscape'),
+  sceneDocument('scene_document'),
+  sceneFlower('scene_flower'),
+  scenePortrait('scene_portrait'),
+  sceneSelfie('scene_selfie');
 
   const CameraTipTrigger(this.key);
 
   /// Chave usada na tabela `camera_tips` do Supabase.
   final String key;
+
+  /// Dica educativa (por cena): some sozinha e não repete logo.
+  bool get isLesson => key.startsWith('scene_');
 
   static CameraTipTrigger? fromKey(String? key) {
     for (final t in values) {
@@ -82,5 +99,60 @@ const Map<CameraTipTrigger, CameraTip> defaultCameraTips = {
     trigger: CameraTipTrigger.shaky,
     title: 'Segure firme',
     message: 'Use as duas mãos e respire antes de tirar.',
+  ),
+  CameraTipTrigger.horizonTilted: CameraTip(
+    trigger: CameraTipTrigger.horizonTilted,
+    title: 'O horizonte está inclinado',
+    message: 'Gire o celular de leve até o mar ou o chão ficar reto.',
+  ),
+  CameraTipTrigger.eyesClosed: CameraTip(
+    trigger: CameraTipTrigger.eyesClosed,
+    title: 'Alguém fechou os olhos',
+    message: 'Espere um instante e tire de novo.',
+  ),
+  CameraTipTrigger.sceneChild: CameraTip(
+    trigger: CameraTipTrigger.sceneChild,
+    title: 'Fique na altura da criança',
+    message: 'Abaixe-se até os olhos dela. A foto fica muito mais bonita.',
+  ),
+  CameraTipTrigger.scenePet: CameraTip(
+    trigger: CameraTipTrigger.scenePet,
+    title: 'Abaixe-se até o bichinho',
+    message: 'Na altura dos olhos dele a foto fica mais viva.',
+  ),
+  CameraTipTrigger.sceneFood: CameraTip(
+    trigger: CameraTipTrigger.sceneFood,
+    title: 'Comida fica linda com janela',
+    message: 'Fotografe de cima ou de lado, perto da luz natural.',
+  ),
+  CameraTipTrigger.sceneSunset: CameraTip(
+    trigger: CameraTipTrigger.sceneSunset,
+    title: 'Pôr do sol',
+    message: 'Toque no céu para as cores ficarem mais fortes.',
+  ),
+  CameraTipTrigger.sceneLandscape: CameraTip(
+    trigger: CameraTipTrigger.sceneLandscape,
+    title: 'Paisagem',
+    message: 'Deixe o horizonte numa linha da grade, não no meio.',
+  ),
+  CameraTipTrigger.sceneDocument: CameraTip(
+    trigger: CameraTipTrigger.sceneDocument,
+    title: 'Documento',
+    message: 'Fique bem em cima do papel e cuidado com a sua sombra.',
+  ),
+  CameraTipTrigger.sceneFlower: CameraTip(
+    trigger: CameraTipTrigger.sceneFlower,
+    title: 'Flor',
+    message: 'Chegue pertinho e toque na flor para focar.',
+  ),
+  CameraTipTrigger.scenePortrait: CameraTip(
+    trigger: CameraTipTrigger.scenePortrait,
+    title: 'Retrato',
+    message: 'Deixe um pouco de espaço acima da cabeça da pessoa.',
+  ),
+  CameraTipTrigger.sceneSelfie: CameraTip(
+    trigger: CameraTipTrigger.sceneSelfie,
+    title: 'Selfie mais bonita',
+    message: 'Segure o celular um pouco acima dos olhos.',
   ),
 };

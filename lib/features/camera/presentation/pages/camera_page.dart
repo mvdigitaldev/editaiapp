@@ -15,6 +15,7 @@ import '../../../editor/filter_presets/filter_grade_provider.dart';
 import '../../../editor/filter_presets/filter_preset.dart';
 import '../../domain/camera_filters.dart';
 import '../../domain/camera_tip.dart';
+import '../../domain/scene_kind.dart';
 import '../../domain/scene_signals.dart';
 import '../../domain/tip_engine.dart';
 import '../providers/camera_providers.dart';
@@ -69,6 +70,9 @@ class _CameraPageState extends ConsumerState<CameraPage>
   StreamSubscription<AccelerometerEvent>? _accelSub;
   StreamSubscription<GyroscopeEvent>? _gyroSub;
   StreamSubscription<EditaiFrameStats>? _statsSub;
+  StreamSubscription<EditaiSceneInfo>? _sceneSub;
+  EditaiSceneInfo? _scene;
+  DateTime? _sceneAt;
   double _gx = 0, _gy = 9.8, _gz = 0;
   double _shake = 0;
   EditaiFrameStats? _luma;
@@ -88,6 +92,10 @@ class _CameraPageState extends ConsumerState<CameraPage>
     // tirada com o celular deitado sai em pé: o plugin gira os pixels.
     SystemChrome.setPreferredOrientations([DeviceOrientation.portraitUp]);
     _statsSub = EditaiCamera.frameStats.listen((s) => _luma = s);
+    _sceneSub = EditaiCamera.scene.listen((s) {
+      _scene = s;
+      _sceneAt = DateTime.now();
+    });
     _startSensors();
     _setupVoice();
     _boot();
@@ -106,6 +114,7 @@ class _CameraPageState extends ConsumerState<CameraPage>
     _accelSub?.cancel();
     _gyroSub?.cancel();
     _statsSub?.cancel();
+    _sceneSub?.cancel();
     _tts.stop();
     EditaiCamera.close();
     SystemChrome.setPreferredOrientations(const [
@@ -240,6 +249,21 @@ class _CameraPageState extends ConsumerState<CameraPage>
     if (isLevel && !_wasLevel) HapticFeedback.selectionClick();
     _wasLevel = isLevel;
 
+    // Cena "velha" (mais de 3s sem análise) não vale.
+    final sceneAt = _sceneAt;
+    final scene = (sceneAt != null &&
+            DateTime.now().difference(sceneAt) < const Duration(seconds: 3))
+        ? _scene
+        : null;
+    final sceneKind = scene == null
+        ? null
+        : classifyScene(
+            labels: scene.labels,
+            faces: scene.faces,
+            faceArea: scene.faceArea,
+            isFrontCamera: _front,
+          );
+
     CameraTipTrigger? next;
     if (prefs.tipsEnabled && !_capturing) {
       next = _tipEngine.update(
@@ -250,6 +274,9 @@ class _CameraPageState extends ConsumerState<CameraPage>
           edgeLuma: _luma?.edge,
           shakiness: _shake,
           isFrontCamera: _front,
+          scene: sceneKind,
+          eyesClosed: scene?.eyesClosed ?? false,
+          horizonDegrees: scene?.horizonDegrees,
         ),
         DateTime.now(),
       );
@@ -347,12 +374,14 @@ class _CameraPageState extends ConsumerState<CameraPage>
     HapticFeedback.mediumImpact();
 
     String? outputPath;
+    EditaiAesthetics? aesthetics;
     try {
       final photo = await EditaiCamera.takePicture(
         deviceRotation: _deviceRotation(),
         clarity: prefs.sharpEnabled ? 0.6 : 0,
       );
       outputPath = photo.path;
+      aesthetics = photo.aesthetics;
 
       final filter = filters.isEmpty ? null : filters[_filterIndex];
       if (filter != null && filter.hasAdvancedGrade) {
@@ -384,6 +413,8 @@ class _CameraPageState extends ConsumerState<CameraPage>
         builder: (_) => CameraResultPage(
           imagePath: outputPath!,
           useMode: widget.args.returnPhotoPath,
+          aestheticsScore:
+              aesthetics?.isUtility == true ? null : aesthetics?.score,
         ),
       ),
     );
