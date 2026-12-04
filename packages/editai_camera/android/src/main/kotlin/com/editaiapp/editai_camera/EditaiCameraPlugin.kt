@@ -189,6 +189,11 @@ class EditaiCameraPlugin :
                 result.success(null)
             }
 
+            "setPortrait" -> {
+                session?.portrait = call.argument<Boolean>("enabled") ?: false
+                result.success(null)
+            }
+
             "takePicture" -> {
                 val current = session
                 if (current == null) {

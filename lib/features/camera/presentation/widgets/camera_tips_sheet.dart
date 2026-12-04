@@ -26,11 +26,14 @@ Future<void> showCameraTipsSheet(
     shape: const RoundedRectangleBorder(
       borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
     ),
-    builder: (_) => _CameraTipsSheet(
-      entries: entries,
-      title: title,
-      emptyMessage: emptyMessage,
-      showSettings: showSettings,
+    builder: (_) => FractionallySizedBox(
+      heightFactor: 0.88,
+      child: _CameraTipsSheet(
+        entries: entries,
+        title: title,
+        emptyMessage: emptyMessage,
+        showSettings: showSettings,
+      ),
     ),
   );
 }
@@ -54,87 +57,259 @@ class _CameraTipsSheet extends ConsumerWidget {
     final prefs = ref.watch(cameraPreferencesProvider);
     final notifier = ref.read(cameraPreferencesProvider.notifier);
     CameraTip tipFor(CameraTipTrigger t) => tips[t] ?? defaultCameraTips[t]!;
-    final lessons =
-        CameraTipTrigger.values.where((t) => t.isLesson).map(tipFor).toList();
 
-    return DraggableScrollableSheet(
-      expand: false,
-      initialChildSize: 0.75,
-      minChildSize: 0.4,
-      maxChildSize: 0.95,
-      builder: (context, scroll) {
-        return ListView(
-          controller: scroll,
-          padding: const EdgeInsets.fromLTRB(20, 12, 20, 32),
-          children: [
-            Center(
-              child: Container(
-                width: 44,
-                height: 5,
-                decoration: BoxDecoration(
-                  color: Colors.white24,
-                  borderRadius: BorderRadius.circular(3),
-                ),
+    final header = Padding(
+      padding: const EdgeInsets.fromLTRB(20, 12, 8, 0),
+      child: Column(
+        children: [
+          Center(
+            child: Container(
+              width: 44,
+              height: 5,
+              decoration: BoxDecoration(
+                color: Colors.white24,
+                borderRadius: BorderRadius.circular(3),
               ),
             ),
-            const SizedBox(height: 16),
-            Row(
-              children: [
-                Expanded(
-                  child: Text(
-                    title,
-                    style: BrandVisual.title(size: 26, color: Colors.white),
-                  ),
+          ),
+          const SizedBox(height: 12),
+          Row(
+            children: [
+              Expanded(
+                child: Text(
+                  title,
+                  style: BrandVisual.title(size: 26, color: Colors.white),
                 ),
-                IconButton(
-                  tooltip: 'Fechar',
-                  onPressed: () => Navigator.of(context).pop(),
-                  iconSize: 30,
-                  icon: const Icon(Icons.close_rounded, color: Colors.white),
-                ),
-              ],
-            ),
-            if (showSettings) ...[
-              const SizedBox(height: 8),
-              _Toggle(
-                icon: Icons.lightbulb_rounded,
-                label: 'Mostrar dicas na tela',
-                value: prefs.tipsEnabled,
-                onChanged: (_) => notifier.toggleTips(),
               ),
-              _Toggle(
-                icon: Icons.volume_up_rounded,
-                label: 'Ler as dicas em voz alta',
-                value: prefs.voiceEnabled,
-                onChanged: (_) => notifier.toggleVoice(),
+              IconButton(
+                tooltip: 'Fechar',
+                onPressed: () => Navigator.of(context).pop(),
+                iconSize: 30,
+                icon: const Icon(Icons.close_rounded, color: Colors.white),
               ),
             ],
-            const SizedBox(height: 20),
-            _SectionTitle(
-              showSettings ? 'Dicas que apareceram' : 'Dicas desta foto',
+          ),
+        ],
+      ),
+    );
+
+    final sessionList = ListView(
+      padding: const EdgeInsets.fromLTRB(20, 8, 20, 32),
+      children: [
+        if (showSettings) ...[
+          _Toggle(
+            icon: Icons.lightbulb_rounded,
+            label: 'Mostrar dicas na tela',
+            value: prefs.tipsEnabled,
+            onChanged: (_) => notifier.toggleTips(),
+          ),
+          _Toggle(
+            icon: Icons.volume_up_rounded,
+            label: 'Ler as dicas em voz alta',
+            value: prefs.voiceEnabled,
+            onChanged: (_) => notifier.toggleVoice(),
+          ),
+          const SizedBox(height: 12),
+        ],
+        _SectionTitle(
+          showSettings ? 'Dicas que apareceram' : 'Dicas desta foto',
+        ),
+        if (entries.isEmpty)
+          Padding(
+            padding: const EdgeInsets.symmetric(vertical: 12),
+            child: Text(
+              emptyMessage,
+              style: BrandVisual.text(size: 17, color: Colors.white70),
             ),
-            if (entries.isEmpty)
-              Padding(
-                padding: const EdgeInsets.symmetric(vertical: 12),
-                child: Text(
-                  emptyMessage,
-                  style: BrandVisual.text(size: 17, color: Colors.white70),
+          )
+        else
+          for (final e in entries)
+            _TipRow(tip: tipFor(e.trigger), status: e.status),
+        if (!showSettings) ...[
+          const SizedBox(height: 16),
+          Text(
+            'Na câmera, toque em "Dicas" › "Aprenda" para ver todas as lições.',
+            style: BrandVisual.text(size: 15, color: Colors.white60),
+          ),
+        ],
+      ],
+    );
+
+    if (!showSettings) {
+      return Column(children: [header, Expanded(child: sessionList)]);
+    }
+
+    return DefaultTabController(
+      length: 2,
+      child: Column(
+        children: [
+          header,
+          TabBar(
+            labelColor: const Color(0xFFFFC83D),
+            unselectedLabelColor: Colors.white70,
+            indicatorColor: const Color(0xFFFFC83D),
+            labelStyle: BrandVisual.text(size: 17, weight: FontWeight.w800),
+            tabs: [
+              Tab(
+                  text:
+                      entries.isEmpty ? 'Agora' : 'Agora (${entries.length})'),
+              const Tab(text: 'Aprenda'),
+            ],
+          ),
+          Expanded(
+            child: TabBarView(
+              children: [sessionList, _LearnList(tipFor: tipFor)],
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+/// Lições do fotógrafo por assunto + como usar os botões da câmera.
+class _LearnList extends StatelessWidget {
+  const _LearnList({required this.tipFor});
+
+  final CameraTip Function(CameraTipTrigger) tipFor;
+
+  static const _groups = <(String, List<CameraTipTrigger>)>[
+    (
+      'Luz',
+      [
+        CameraTipTrigger.tooDark,
+        CameraTipTrigger.faceDark,
+        CameraTipTrigger.backlit,
+        CameraTipTrigger.sceneSunset,
+      ],
+    ),
+    (
+      'Celular firme e reto',
+      [
+        CameraTipTrigger.tilted,
+        CameraTipTrigger.horizonTilted,
+        CameraTipTrigger.shaky,
+      ],
+    ),
+    (
+      'Pessoas',
+      [
+        CameraTipTrigger.scenePortrait,
+        CameraTipTrigger.sceneSelfie,
+        CameraTipTrigger.sceneChild,
+        CameraTipTrigger.eyesClosed,
+      ],
+    ),
+    (
+      'Bichos, comida e lugares',
+      [
+        CameraTipTrigger.scenePet,
+        CameraTipTrigger.sceneFood,
+        CameraTipTrigger.sceneFlower,
+        CameraTipTrigger.sceneLandscape,
+        CameraTipTrigger.sceneDocument,
+      ],
+    ),
+  ];
+
+  static const _features = <(IconData, String, String)>[
+    (
+      Icons.auto_fix_high_rounded,
+      'Nítido',
+      'Deixa a foto mais nítida e com mais detalhe. Pode deixar sempre ligado.',
+    ),
+    (
+      Icons.face_retouching_natural_rounded,
+      'Beleza',
+      'Cada toque muda: pele lisa, depois pele lisa com maquiagem. '
+          'A barrinha deixa mais leve ou mais forte.',
+    ),
+    (
+      Icons.portrait_rounded,
+      'Retrato',
+      'Desfoca o fundo e deixa a pessoa em destaque. Funciona melhor com '
+          'a pessoa a uns 1 a 2 passos da câmera.',
+    ),
+    (
+      Icons.timer_3_rounded,
+      'Tempo',
+      'Espera 3 ou 10 segundos antes de tirar. Ótimo para você aparecer '
+          'na foto do grupo: apoie o celular e corra para o lugar.',
+    ),
+    (
+      Icons.mic_rounded,
+      'Voz',
+      'Ligue e diga "XIS" para tirar a foto sem encostar no celular.',
+    ),
+  ];
+
+  @override
+  Widget build(BuildContext context) {
+    return ListView(
+      padding: const EdgeInsets.fromLTRB(20, 12, 20, 32),
+      children: [
+        for (final (name, triggers) in _groups) ...[
+          _SectionTitle(name),
+          for (final t in triggers) _TipRow(tip: tipFor(t)),
+          const SizedBox(height: 12),
+        ],
+        const _SectionTitle('Os botões da câmera'),
+        for (final (icon, name, text) in _features)
+          _FeatureRow(icon: icon, title: name, text: text),
+      ],
+    );
+  }
+}
+
+class _FeatureRow extends StatelessWidget {
+  const _FeatureRow({
+    required this.icon,
+    required this.title,
+    required this.text,
+  });
+
+  final IconData icon;
+  final String title;
+  final String text;
+
+  @override
+  Widget build(BuildContext context) {
+    return Semantics(
+      container: true,
+      label: '$title. $text',
+      child: ExcludeSemantics(
+        child: Container(
+          margin: const EdgeInsets.only(bottom: 10),
+          padding: const EdgeInsets.all(14),
+          decoration: BoxDecoration(
+            color: Colors.white.withValues(alpha: 0.06),
+            borderRadius: BorderRadius.circular(16),
+          ),
+          child: Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Icon(icon, color: const Color(0xFFFFC83D), size: 30),
+              const SizedBox(width: 12),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      title,
+                      style: BrandVisual.title(size: 18, color: Colors.white),
+                    ),
+                    const SizedBox(height: 2),
+                    Text(
+                      text,
+                      style: BrandVisual.text(size: 16, color: Colors.white70),
+                    ),
+                  ],
                 ),
-              )
-            else
-              for (final e in entries)
-                _TipRow(tip: tipFor(e.trigger), status: e.status),
-            const SizedBox(height: 24),
-            const _SectionTitle('Dicas do fotógrafo'),
-            Text(
-              'Aparecem quando a câmera reconhece o que você está fotografando.',
-              style: BrandVisual.text(size: 15, color: Colors.white60),
-            ),
-            const SizedBox(height: 8),
-            for (final tip in lessons) _TipRow(tip: tip),
-          ],
-        );
-      },
+              ),
+            ],
+          ),
+        ),
+      ),
     );
   }
 }

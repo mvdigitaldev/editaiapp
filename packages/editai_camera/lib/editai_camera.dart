@@ -276,6 +276,11 @@ class EditaiCamera {
         'lipB': lipColor.b,
       });
 
+  /// Modo retrato: fundo desfocado atrás da pessoa. No iOS aparece ao vivo;
+  /// no Android, só na foto.
+  static Future<void> setPortrait(bool enabled) =>
+      _invoke('setPortrait', {'enabled': enabled});
+
   /// Foco e exposição no ponto tocado (0–1, como aparece na tela).
   static Future<void> setFocusPoint(double x, double y) =>
       _invoke('setFocusPoint', {'x': x, 'y': y});

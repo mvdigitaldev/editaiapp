@@ -51,6 +51,12 @@ final class EditaiCameraSession: NSObject, FlutterTexture,
   private var faceBusy = false
   private var trackedFaces: [FaceGeometry] = []
   private var facesTime: CFAbsoluteTime = 0
+  private var portrait = false
+  private var pendingPortrait = false
+  private let maskQueue = DispatchQueue(label: "editai.camera.portrait", qos: .userInitiated)
+  private var maskBusy = false
+  private var latestMask: CIImage?
+  private var maskTime: CFAbsoluteTime = 0
   private var beautyPool: CVPixelBufferPool?
   private var beautyPoolSize: CGSize = .zero
   private lazy var previewContext: CIContext = {
@@ -290,6 +296,19 @@ final class EditaiCameraSession: NSObject, FlutterTexture,
     beautyLock.unlock()
   }
 
+  func setPortrait(_ on: Bool) {
+    beautyLock.lock()
+    portrait = on
+    if !on { latestMask = nil }
+    beautyLock.unlock()
+  }
+
+  private var currentPortrait: Bool {
+    beautyLock.lock()
+    defer { beautyLock.unlock() }
+    return portrait
+  }
+
   private var currentBeauty: BeautySettings {
     beautyLock.lock()
     defer { beautyLock.unlock() }
@@ -334,6 +353,7 @@ final class EditaiCameraSession: NSObject, FlutterTexture,
 
       pendingClarity = clarity
       pendingBeauty = currentBeauty
+      pendingPortrait = currentPortrait
       photoCompletion = completion
       photoOutput.capturePhoto(with: settings, delegate: self)
     }
@@ -346,6 +366,7 @@ final class EditaiCameraSession: NSObject, FlutterTexture,
     let completion = photoCompletion
     let clarity = pendingClarity
     let beauty = pendingBeauty
+    let portrait = pendingPortrait
     photoCompletion = nil
 
     guard error == nil, let data = photo.fileDataRepresentation() else {
@@ -358,7 +379,7 @@ final class EditaiCameraSession: NSObject, FlutterTexture,
 
     processQueue.async { [self] in
       do {
-        let result = try process(data: data, clarity: clarity, beauty: beauty)
+        let result = try process(data: data, clarity: clarity, beauty: beauty, portrait: portrait)
         completion?(.success(result))
       } catch let e as CameraError {
         completion?(.failure(e))
@@ -369,7 +390,8 @@ final class EditaiCameraSession: NSObject, FlutterTexture,
   }
 
   /// Aplica a orientação nos pixels, a nitidez/clareza e salva JPEG 95%.
-  private func process(data: Data, clarity: Double, beauty: BeautySettings) throws
+  private func process(data: Data, clarity: Double, beauty: BeautySettings, portrait: Bool)
+    throws
     -> [String: Any]
   {
     guard var image = CIImage(data: data, options: [.applyOrientationProperty: true]) else {
@@ -382,6 +404,10 @@ final class EditaiCameraSession: NSObject, FlutterTexture,
     if beauty.isActive {
       let faces = BeautyRenderer.detectFaces(in: image)
       image = BeautyRenderer.apply(image, faces: faces, settings: beauty)
+    }
+    // Modo retrato: fundo desfocado (só se achar uma pessoa).
+    if portrait, let mask = PortraitRenderer.personMask(in: image) {
+      image = PortraitRenderer.apply(image, mask: mask)
     }
 
     let colorSpace =
@@ -462,25 +488,66 @@ final class EditaiCameraSession: NSObject, FlutterTexture,
     sceneAnalyzer.submit(buffer, isFront: isFront)
   }
 
-  /// Aplica pele/maquiagem no quadro do preview. nil = mostra o original.
+  /// Aplica pele/maquiagem e o modo retrato no quadro do preview.
+  /// nil = mostra o original.
   private func beautify(_ buffer: CVPixelBuffer) -> CVPixelBuffer? {
     let settings = currentBeauty
-    guard settings.isActive else { return nil }
-    trackFaces(buffer)
+    let portraitOn = currentPortrait
+    guard settings.isActive || portraitOn else { return nil }
 
-    beautyLock.lock()
-    let faces = trackedFaces
-    let age = CFAbsoluteTimeGetCurrent() - facesTime
-    beautyLock.unlock()
-    guard !faces.isEmpty, age < 0.6 else { return nil }
+    let input = CIImage(cvPixelBuffer: buffer, options: [.colorSpace: srgb])
+    var result = input
+    var changed = false
+    let now = CFAbsoluteTimeGetCurrent()
+
+    if settings.isActive {
+      trackFaces(buffer)
+      beautyLock.lock()
+      let faces = trackedFaces
+      let age = now - facesTime
+      beautyLock.unlock()
+      if !faces.isEmpty, age < 0.6 {
+        result = BeautyRenderer.apply(result, faces: faces, settings: settings)
+        changed = true
+      }
+    }
+    if portraitOn {
+      trackPerson(buffer)
+      beautyLock.lock()
+      let mask = latestMask
+      let age = now - maskTime
+      beautyLock.unlock()
+      if let mask = mask, age < 0.6 {
+        result = PortraitRenderer.apply(result, mask: mask)
+        changed = true
+      }
+    }
+    guard changed else { return nil }
 
     let width = CVPixelBufferGetWidth(buffer)
     let height = CVPixelBufferGetHeight(buffer)
     guard let out = makePoolBuffer(width: width, height: height) else { return nil }
-    let input = CIImage(cvPixelBuffer: buffer, options: [.colorSpace: srgb])
-    let result = BeautyRenderer.apply(input, faces: faces, settings: settings)
     previewContext.render(result, to: out, bounds: input.extent, colorSpace: srgb)
     return out
+  }
+
+  /// Recorta a pessoa em paralelo, sem travar o preview.
+  private func trackPerson(_ buffer: CVPixelBuffer) {
+    beautyLock.lock()
+    let busy = maskBusy
+    if !busy { maskBusy = true }
+    beautyLock.unlock()
+    guard !busy else { return }
+
+    maskQueue.async { [weak self] in
+      guard let self = self else { return }
+      let mask = PortraitRenderer.personMask(in: buffer)
+      self.beautyLock.lock()
+      self.latestMask = mask
+      self.maskTime = CFAbsoluteTimeGetCurrent()
+      self.maskBusy = false
+      self.beautyLock.unlock()
+    }
   }
 
   /// Procura os pontos do rosto em paralelo, sem travar o preview.

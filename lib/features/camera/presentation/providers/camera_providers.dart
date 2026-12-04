@@ -6,6 +6,7 @@ import '../../../editor/filter_presets/filter_preset.dart';
 import '../../../editor/filter_presets/filter_presets_provider.dart';
 import '../../data/camera_tips_datasource.dart';
 import '../../domain/camera_filters.dart';
+import '../../domain/camera_modes.dart';
 import '../../domain/camera_beauty.dart';
 import '../../domain/camera_tip.dart';
 
@@ -40,6 +41,9 @@ class CameraPreferences {
     this.beauty = CameraBeauty.off,
     this.beautyIntensity = CameraBeauty.defaultIntensity,
     this.lipShade = LipShade.rose,
+    this.timer = CameraTimer.off,
+    this.voiceShutter = false,
+    this.portrait = false,
   });
 
   final bool tipsEnabled;
@@ -59,6 +63,15 @@ class CameraPreferences {
   final double beautyIntensity;
   final LipShade lipShade;
 
+  /// Temporizador antes da foto.
+  final CameraTimer timer;
+
+  /// Tirar a foto falando "xis".
+  final bool voiceShutter;
+
+  /// Fundo desfocado atrás da pessoa.
+  final bool portrait;
+
   CameraPreferences copyWith({
     bool? tipsEnabled,
     bool? voiceEnabled,
@@ -68,6 +81,9 @@ class CameraPreferences {
     CameraBeauty? beauty,
     double? beautyIntensity,
     LipShade? lipShade,
+    CameraTimer? timer,
+    bool? voiceShutter,
+    bool? portrait,
   }) {
     return CameraPreferences(
       tipsEnabled: tipsEnabled ?? this.tipsEnabled,
@@ -78,6 +94,9 @@ class CameraPreferences {
       beauty: beauty ?? this.beauty,
       beautyIntensity: beautyIntensity ?? this.beautyIntensity,
       lipShade: lipShade ?? this.lipShade,
+      timer: timer ?? this.timer,
+      voiceShutter: voiceShutter ?? this.voiceShutter,
+      portrait: portrait ?? this.portrait,
     );
   }
 }
@@ -96,6 +115,9 @@ class CameraPreferencesNotifier extends StateNotifier<CameraPreferences> {
   static const _beautyKey = 'camera_beauty_level';
   static const _intensityKey = 'camera_beauty_intensity';
   static const _lipKey = 'camera_lip_shade';
+  static const _timerKey = 'camera_timer';
+  static const _voiceShutterKey = 'camera_voice_shutter';
+  static const _portraitKey = 'camera_portrait';
 
   Future<void> _load() async {
     try {
@@ -111,6 +133,9 @@ class CameraPreferencesNotifier extends StateNotifier<CameraPreferences> {
           prefs.getDouble(_intensityKey) ?? CameraBeauty.defaultIntensity,
         ),
         lipShade: LipShade.fromIndex(prefs.getInt(_lipKey)),
+        timer: CameraTimer.fromIndex(prefs.getInt(_timerKey)),
+        voiceShutter: prefs.getBool(_voiceShutterKey) ?? false,
+        portrait: prefs.getBool(_portraitKey) ?? false,
       );
     } catch (_) {}
   }
@@ -126,6 +151,9 @@ class CameraPreferencesNotifier extends StateNotifier<CameraPreferences> {
       await prefs.setInt(_beautyKey, state.beauty.index);
       await prefs.setDouble(_intensityKey, state.beautyIntensity);
       await prefs.setInt(_lipKey, state.lipShade.index);
+      await prefs.setInt(_timerKey, state.timer.index);
+      await prefs.setBool(_voiceShutterKey, state.voiceShutter);
+      await prefs.setBool(_portraitKey, state.portrait);
     } catch (_) {}
   }
 
@@ -165,6 +193,24 @@ class CameraPreferencesNotifier extends StateNotifier<CameraPreferences> {
   void setLipShade(LipShade shade) {
     state = state.copyWith(lipShade: shade);
     _save();
+  }
+
+  CameraTimer cycleTimer() {
+    state = state.copyWith(timer: state.timer.next);
+    _save();
+    return state.timer;
+  }
+
+  bool toggleVoiceShutter() {
+    state = state.copyWith(voiceShutter: !state.voiceShutter);
+    _save();
+    return state.voiceShutter;
+  }
+
+  bool togglePortrait() {
+    state = state.copyWith(portrait: !state.portrait);
+    _save();
+    return state.portrait;
   }
 
   void toggleGrid() {

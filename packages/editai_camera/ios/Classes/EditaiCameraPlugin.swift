@@ -113,6 +113,10 @@ public class EditaiCameraPlugin: NSObject, FlutterPlugin, FlutterStreamHandler {
           )))
       result(nil)
 
+    case "setPortrait":
+      session?.setPortrait(args["enabled"] as? Bool ?? false)
+      result(nil)
+
     case "takePicture":
       guard let session = session else {
         result(FlutterError(code: "not_open", message: "Câmera fechada", details: nil))

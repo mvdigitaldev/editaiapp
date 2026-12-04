@@ -49,13 +49,13 @@
 	<key>NSCameraUsageDescription</key>
 	<string>Este app precisa acessar sua câmera para tirar fotos e editá-las.</string>
 	<key>NSMicrophoneUsageDescription</key>
-	<string>Este app precisa do microfone para transformar sua voz em texto no prompt de edição.</string>
+	<string>Este app usa o microfone para transformar sua voz em texto no prompt de edição e para tirar a foto quando você diz "xis" na câmera.</string>
 	<key>NSPhotoLibraryAddUsageDescription</key>
 	<string>Este app precisa salvar fotos editadas na sua galeria.</string>
 	<key>NSPhotoLibraryUsageDescription</key>
 	<string>Este app precisa acessar sua galeria de fotos para selecionar e editar imagens.</string>
 	<key>NSSpeechRecognitionUsageDescription</key>
-	<string>Este app usa reconhecimento de fala para preencher o prompt de edição por voz.</string>
+	<string>Este app usa reconhecimento de fala para preencher o prompt de edição por voz e para ouvir o "xis" na câmera.</string>
 	<key>UIApplicationSceneManifest</key>
 	<dict>
 		<key>UIApplicationSupportsMultipleScenes</key>

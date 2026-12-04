@@ -283,9 +283,11 @@ class CameraSession(
     }
 
     @Volatile var beauty = BeautySettings()
+    @Volatile var portrait = false
 
     fun takePicture(deviceRotation: Int, clarity: Float, callback: InfoCallback) {
         val beautyNow = beauty
+        val portraitNow = portrait
         val capture = imageCapture ?: return callback(null, "not_open", "Câmera fechada")
         // Rotação da foto = como a pessoa segura o celular.
         capture.targetRotation = when ((deviceRotation % 360 + 360) % 360) {
@@ -302,7 +304,7 @@ class CameraSession(
             override fun onImageSaved(output: ImageCapture.OutputFileResults) {
                 try {
                     val out = File(context.cacheDir, "editai_camera_${System.currentTimeMillis()}.jpg")
-                    val (w, h) = PhotoProcessor.process(raw, out, clarity, beautyNow)
+                    val (w, h) = PhotoProcessor.process(raw, out, clarity, beautyNow, portraitNow)
                     raw.delete()
                     callback(mapOf("path" to out.absolutePath, "width" to w, "height" to h), null, null)
                 } catch (e: Throwable) {

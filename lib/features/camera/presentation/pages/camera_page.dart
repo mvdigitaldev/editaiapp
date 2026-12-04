@@ -10,12 +10,14 @@ import 'package:flutter_tts/flutter_tts.dart';
 import 'package:sensors_plus/sensors_plus.dart';
 import 'package:url_launcher/url_launcher.dart';
 
+import '../../../../core/services/voice_prompt_service.dart';
 import '../../../../core/theme/brand_visual.dart';
 import '../../../editor/filter_presets/filter_grade_engine.dart';
 import '../../../editor/filter_presets/filter_grade_provider.dart';
 import '../../../editor/filter_presets/filter_preset.dart';
 import '../../domain/camera_beauty.dart';
 import '../../domain/camera_filters.dart';
+import '../../domain/camera_modes.dart';
 import '../../domain/camera_tip.dart';
 import '../../domain/scene_kind.dart';
 import '../../domain/scene_signals.dart';
@@ -98,6 +100,14 @@ class _CameraPageState extends ConsumerState<CameraPage>
   bool _debug = false;
   String? _faceModelPath;
 
+  // Temporizador e "diga xis".
+  int? _countdown;
+  Timer? _countdownTimer;
+  final _voice = VoicePromptService();
+  Timer? _voiceTimer;
+  bool _voiceStarting = false;
+  List<FilterPreset> _filters = const [];
+
   double? get _tilt => tiltFromGravity(_gx, _gy, _gz);
 
   @override
@@ -119,6 +129,12 @@ class _CameraPageState extends ConsumerState<CameraPage>
       const Duration(milliseconds: 200),
       (_) => _tick(),
     );
+    // Mantém o microfone ouvindo o "xis" (o reconhecedor para sozinho
+    // depois de um silêncio).
+    _voiceTimer = Timer.periodic(
+      const Duration(milliseconds: 1500),
+      (_) => _keepListening(),
+    );
   }
 
   @override
@@ -128,6 +144,9 @@ class _CameraPageState extends ConsumerState<CameraPage>
     _focusTimer?.cancel();
     _filterToastTimer?.cancel();
     _beautyPanelTimer?.cancel();
+    _countdownTimer?.cancel();
+    _voiceTimer?.cancel();
+    _voice.dispose();
     _praiseTimer?.cancel();
     _accelSub?.cancel();
     _gyroSub?.cancel();
@@ -218,6 +237,9 @@ class _CameraPageState extends ConsumerState<CameraPage>
       );
       await EditaiCamera.setFlash(_flash);
       await _sendBeauty(prefs);
+      try {
+        await EditaiCamera.setPortrait(prefs.portrait);
+      } catch (_) {}
       if (!mounted) {
         await EditaiCamera.close();
         return;
@@ -445,6 +467,118 @@ class _CameraPageState extends ConsumerState<CameraPage>
     _keepBeautyPanel();
   }
 
+  // ------------------------------------------- temporizador / voz / retrato
+
+  void _onShutterPressed() {
+    if (_countdown != null) {
+      _cancelCountdown();
+      return;
+    }
+    final seconds = ref.read(cameraPreferencesProvider).timer.seconds;
+    if (seconds == 0) {
+      _capture(_filters);
+      return;
+    }
+    _countdownTimer?.cancel();
+    setState(() => _countdown = seconds);
+    _announceCount(seconds);
+    _countdownTimer = Timer.periodic(const Duration(seconds: 1), (t) {
+      if (!mounted) return t.cancel();
+      final left = (_countdown ?? 1) - 1;
+      if (left <= 0) {
+        t.cancel();
+        setState(() => _countdown = null);
+        _capture(_filters);
+      } else {
+        setState(() => _countdown = left);
+        _announceCount(left);
+      }
+    });
+  }
+
+  void _announceCount(int n) {
+    HapticFeedback.selectionClick();
+    SystemSound.play(SystemSoundType.click);
+    final prefs = ref.read(cameraPreferencesProvider);
+    if (prefs.voiceEnabled && n <= 5) {
+      _tts.stop();
+      _tts.speak('$n');
+    }
+  }
+
+  void _cancelCountdown() {
+    _countdownTimer?.cancel();
+    setState(() => _countdown = null);
+    _showToast('Cancelado');
+  }
+
+  void _cycleTimer() {
+    HapticFeedback.selectionClick();
+    final t = ref.read(cameraPreferencesProvider.notifier).cycleTimer();
+    _showToast(t == CameraTimer.off ? 'Temporizador desligado' : t.label);
+  }
+
+  Future<void> _toggleVoiceShutter() async {
+    HapticFeedback.selectionClick();
+    final on =
+        ref.read(cameraPreferencesProvider.notifier).toggleVoiceShutter();
+    if (!on) {
+      await _voice.cancelListening();
+      _showToast('Foto por voz desligada');
+      return;
+    }
+    _showToast('Diga "XIS" para tirar a foto', ms: 1800);
+    final ok = await _voice.ensureInitialized(force: true);
+    if (!ok && mounted) {
+      ref.read(cameraPreferencesProvider.notifier).toggleVoiceShutter();
+      _showToast('Não deu para usar o microfone', ms: 1800);
+      return;
+    }
+    _keepListening();
+  }
+
+  /// Liga o microfone quando faz sentido; desliga durante a foto.
+  void _keepListening() {
+    if (!mounted) return;
+    final prefs = ref.read(cameraPreferencesProvider);
+    final route = ModalRoute.of(context);
+    final canListen = prefs.voiceShutter &&
+        _status == _CameraStatus.ready &&
+        !_capturing &&
+        _countdown == null &&
+        (route?.isCurrent ?? true);
+    if (!canListen) {
+      if (_voice.isListening) _voice.cancelListening();
+      return;
+    }
+    if (_voice.isListening || _voiceStarting) return;
+    _voiceStarting = true;
+    _voice.startListening(
+      onResult: (words, _) {
+        if (!isShutterWord(words) || _capturing) return;
+        _voice.cancelListening();
+        _countdownTimer?.cancel();
+        if (_countdown != null) setState(() => _countdown = null);
+        _capture(_filters);
+      },
+    ).whenComplete(() => _voiceStarting = false);
+  }
+
+  void _togglePortrait() {
+    HapticFeedback.selectionClick();
+    final on = ref.read(cameraPreferencesProvider.notifier).togglePortrait();
+    EditaiCamera.setPortrait(on).catchError((_) {});
+    final live = _preview?.liveBeauty ?? false;
+    _showToast(
+      on
+          ? (live
+              ? 'Retrato: fundo desfocado'
+              : 'Retrato: fundo desfocado\n(aparece na foto)')
+          : 'Retrato desligado',
+      ms: 1500,
+    );
+  }
+
   Future<void> _toggleFlash() async {
     final next = switch (_flash) {
       EditaiFlashMode.off => EditaiFlashMode.auto,
@@ -554,6 +688,7 @@ class _CameraPageState extends ConsumerState<CameraPage>
     final filters = ref.watch(cameraFiltersProvider).valueOrNull ??
         buildCameraFilterList(const []);
     if (_filterIndex >= filters.length) _filterIndex = 0;
+    _filters = filters;
     final prefs = ref.watch(cameraPreferencesProvider);
     // Carrega os textos do Supabase cedo.
     ref.watch(cameraTipsProvider);
@@ -578,7 +713,15 @@ class _CameraPageState extends ConsumerState<CameraPage>
                 onQualityChanged: _reopenWithNewQuality,
               ),
               Expanded(child: _buildPreviewArea(filters, prefs)),
-              const SizedBox(height: 10),
+              const SizedBox(height: 8),
+              _ModeRow(
+                prefs: prefs,
+                listening: prefs.voiceShutter && _voice.isListening,
+                onTimer: _cycleTimer,
+                onVoice: _toggleVoiceShutter,
+                onPortrait: _togglePortrait,
+              ),
+              const SizedBox(height: 6),
               CameraFilterCarousel(
                 filters: filters,
                 selectedIndex: _filterIndex,
@@ -592,7 +735,8 @@ class _CameraPageState extends ConsumerState<CameraPage>
                 sharpEnabled: prefs.sharpEnabled,
                 onSharp:
                     ref.read(cameraPreferencesProvider.notifier).toggleSharp,
-                onShutter: () => _capture(filters),
+                counting: _countdown != null,
+                onShutter: _onShutterPressed,
                 onSwitch: _switchCamera,
               ),
               const SizedBox(height: 12),
@@ -793,6 +937,25 @@ class _CameraPageState extends ConsumerState<CameraPage>
                           shake: _shake,
                         ),
                       ),
+                    if (_countdown != null)
+                      IgnorePointer(
+                        child: Center(
+                          child: Semantics(
+                            liveRegion: true,
+                            child: Text(
+                              '$_countdown',
+                              style: BrandVisual.title(
+                                size: 140,
+                                color: Colors.white,
+                              ).copyWith(
+                                shadows: const [
+                                  Shadow(color: Colors.black54, blurRadius: 18),
+                                ],
+                              ),
+                            ),
+                          ),
+                        ),
+                      ),
                     if (_capturing)
                       Container(
                         color: Colors.black.withValues(alpha: 0.35),
@@ -976,6 +1139,7 @@ class _BottomControls extends StatelessWidget {
     required this.enabled,
     required this.canSwitch,
     required this.sharpEnabled,
+    required this.counting,
     required this.onSharp,
     required this.onShutter,
     required this.onSwitch,
@@ -985,6 +1149,9 @@ class _BottomControls extends StatelessWidget {
   final bool enabled;
   final bool canSwitch;
   final bool sharpEnabled;
+
+  /// Contagem do temporizador em andamento (o botão vira "cancelar").
+  final bool counting;
   final VoidCallback onSharp;
   final VoidCallback onShutter;
   final VoidCallback onSwitch;
@@ -1039,7 +1206,7 @@ class _BottomControls extends StatelessWidget {
         ),
         Semantics(
           button: true,
-          label: 'Tirar foto',
+          label: counting ? 'Cancelar temporizador' : 'Tirar foto',
           child: GestureDetector(
             onTap: enabled && !capturing ? onShutter : null,
             child: AnimatedContainer(
@@ -1059,15 +1226,21 @@ class _BottomControls extends StatelessWidget {
                       ? (capturing ? Colors.white54 : Colors.white)
                       : Colors.white24,
                 ),
-                child: capturing
-                    ? const Padding(
-                        padding: EdgeInsets.all(22),
-                        child: CircularProgressIndicator(
-                          strokeWidth: 3,
-                          color: BrandVisual.navy,
-                        ),
+                child: counting
+                    ? const Icon(
+                        Icons.close_rounded,
+                        color: BrandVisual.navy,
+                        size: 40,
                       )
-                    : null,
+                    : capturing
+                        ? const Padding(
+                            padding: EdgeInsets.all(22),
+                            child: CircularProgressIndicator(
+                              strokeWidth: 3,
+                              color: BrandVisual.navy,
+                            ),
+                          )
+                        : null,
               ),
             ),
           ),
@@ -1094,6 +1267,153 @@ class _BottomControls extends StatelessWidget {
               : null,
         ),
       ],
+    );
+  }
+}
+
+/// Linha de modos: temporizador, foto por voz e retrato.
+class _ModeRow extends StatelessWidget {
+  const _ModeRow({
+    required this.prefs,
+    required this.listening,
+    required this.onTimer,
+    required this.onVoice,
+    required this.onPortrait,
+  });
+
+  final CameraPreferences prefs;
+  final bool listening;
+  final VoidCallback onTimer;
+  final VoidCallback onVoice;
+  final VoidCallback onPortrait;
+
+  @override
+  Widget build(BuildContext context) {
+    final timer = prefs.timer;
+    return Padding(
+      padding: const EdgeInsets.symmetric(horizontal: 10),
+      child: Row(
+        children: [
+          Expanded(
+            child: _ModePill(
+              icon: switch (timer) {
+                CameraTimer.off => Icons.timer_outlined,
+                CameraTimer.three => Icons.timer_3_rounded,
+                CameraTimer.ten => Icons.timer_10_rounded,
+              },
+              label:
+                  timer == CameraTimer.off ? 'Tempo' : '${timer.seconds} seg',
+              on: timer != CameraTimer.off,
+              semantics: timer == CameraTimer.off
+                  ? 'Temporizador desligado. Toque para 3 segundos.'
+                  : 'Temporizador de ${timer.label}. Toque para mudar.',
+              onTap: onTimer,
+            ),
+          ),
+          const SizedBox(width: 8),
+          Expanded(
+            child: _ModePill(
+              icon: prefs.voiceShutter
+                  ? Icons.mic_rounded
+                  : Icons.mic_none_rounded,
+              label: prefs.voiceShutter ? 'Diga "xis"' : 'Voz',
+              on: prefs.voiceShutter,
+              pulse: listening,
+              semantics: prefs.voiceShutter
+                  ? 'Foto por voz ligada: diga xis. Toque para desligar.'
+                  : 'Foto por voz desligada. Toque para ligar.',
+              onTap: onVoice,
+            ),
+          ),
+          const SizedBox(width: 8),
+          Expanded(
+            child: _ModePill(
+              icon: Icons.portrait_rounded,
+              label: 'Retrato',
+              on: prefs.portrait,
+              semantics: prefs.portrait
+                  ? 'Modo retrato ligado: fundo desfocado. Toque para desligar.'
+                  : 'Modo retrato desligado. Toque para ligar.',
+              onTap: onPortrait,
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _ModePill extends StatelessWidget {
+  const _ModePill({
+    required this.icon,
+    required this.label,
+    required this.on,
+    required this.semantics,
+    required this.onTap,
+    this.pulse = false,
+  });
+
+  final IconData icon;
+  final String label;
+  final bool on;
+  final bool pulse;
+  final String semantics;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final color = on ? const Color(0xFFFFC83D) : Colors.white;
+    return Semantics(
+      button: true,
+      toggled: on,
+      label: semantics,
+      child: ExcludeSemantics(
+        child: Material(
+          color: on
+              ? const Color(0xFFFFC83D).withValues(alpha: 0.16)
+              : Colors.white.withValues(alpha: 0.10),
+          shape: StadiumBorder(
+            side: BorderSide(color: on ? color : Colors.white24, width: 1.5),
+          ),
+          child: InkWell(
+            customBorder: const StadiumBorder(),
+            onTap: onTap,
+            child: SizedBox(
+              height: 48,
+              child: Row(
+                mainAxisAlignment: MainAxisAlignment.center,
+                children: [
+                  Icon(icon, color: color, size: 24),
+                  if (pulse) ...[
+                    const SizedBox(width: 2),
+                    Container(
+                      width: 8,
+                      height: 8,
+                      decoration: const BoxDecoration(
+                        color: Color(0xFFEF4444),
+                        shape: BoxShape.circle,
+                      ),
+                    ),
+                  ],
+                  const SizedBox(width: 6),
+                  Flexible(
+                    child: Text(
+                      label,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: BrandVisual.text(
+                        size: 15,
+                        weight: FontWeight.w800,
+                        color: color,
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ),
+        ),
+      ),
     );
   }
 }
