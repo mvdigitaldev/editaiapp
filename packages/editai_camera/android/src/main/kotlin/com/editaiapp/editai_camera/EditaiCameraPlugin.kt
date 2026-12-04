@@ -178,6 +178,14 @@ class EditaiCameraPlugin :
                 result.success(null)
             }
 
+            "setBeauty" -> {
+                session?.beauty = BeautySettings(
+                    (call.argument<Double>("smooth") ?: 0.0).toFloat(),
+                    (call.argument<Double>("makeup") ?: 0.0).toFloat(),
+                )
+                result.success(null)
+            }
+
             "takePicture" -> {
                 val current = session
                 if (current == null) {

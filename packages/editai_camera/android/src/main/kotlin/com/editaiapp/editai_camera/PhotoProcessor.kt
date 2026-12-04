@@ -46,7 +46,7 @@ object PhotoProcessor {
     /** Acima disso não aplica clareza (memória); só endireita. */
     private const val CLARITY_MAX_PIXELS = 26_000_000L
 
-    fun process(input: File, output: File, clarity: Float): Pair<Int, Int> {
+    fun process(input: File, output: File, clarity: Float, beauty: BeautySettings = BeautySettings()): Pair<Int, Int> {
         val orientation = ExifInterface(input.absolutePath)
             .getAttributeInt(ExifInterface.TAG_ORIENTATION, ExifInterface.ORIENTATION_NORMAL)
 
@@ -54,7 +54,7 @@ object PhotoProcessor {
         BitmapFactory.decodeFile(input.absolutePath, bounds)
         val pixels = bounds.outWidth.toLong() * bounds.outHeight
 
-        if (orientation == ExifInterface.ORIENTATION_NORMAL && (clarity <= 0f || pixels > CLARITY_MAX_PIXELS)) {
+        if (orientation == ExifInterface.ORIENTATION_NORMAL && !beauty.isActive && (clarity <= 0f || pixels > CLARITY_MAX_PIXELS)) {
             input.copyTo(output, overwrite = true)
             return bounds.outWidth to bounds.outHeight
         }
@@ -69,6 +69,21 @@ object PhotoProcessor {
             } catch (e: OutOfMemoryError) {
                 before // a cópia não chegou a ser feita; o original segue válido
             }
+        }
+        if (beauty.isActive && pixels <= CLARITY_MAX_PIXELS) {
+            // Pele/maquiagem depois da nitidez (senão ela devolve as marcas).
+            if (!bitmap.isMutable || bitmap.config != Bitmap.Config.ARGB_8888) {
+                val copy = try {
+                    bitmap.copy(Bitmap.Config.ARGB_8888, true)
+                } catch (e: OutOfMemoryError) {
+                    null
+                }
+                if (copy != null) {
+                    bitmap.recycle()
+                    bitmap = copy
+                }
+            }
+            if (bitmap.isMutable) Beauty.apply(bitmap, beauty)
         }
         FileOutputStream(output).use { bitmap.compress(Bitmap.CompressFormat.JPEG, 95, it) }
         val size = bitmap.width to bitmap.height

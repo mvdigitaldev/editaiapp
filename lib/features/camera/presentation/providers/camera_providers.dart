@@ -6,6 +6,7 @@ import '../../../editor/filter_presets/filter_preset.dart';
 import '../../../editor/filter_presets/filter_presets_provider.dart';
 import '../../data/camera_tips_datasource.dart';
 import '../../domain/camera_filters.dart';
+import '../../domain/camera_beauty.dart';
 import '../../domain/camera_tip.dart';
 
 final cameraTipsDataSourceProvider = Provider<CameraTipsDataSource>(
@@ -36,6 +37,7 @@ class CameraPreferences {
     this.gridEnabled = true,
     this.sharpEnabled = true,
     this.maxResolution = false,
+    this.beauty = CameraBeauty.off,
   });
 
   final bool tipsEnabled;
@@ -48,12 +50,16 @@ class CameraPreferences {
   /// Resolução máxima do sensor (ex.: 48 MP). Arquivos maiores.
   final bool maxResolution;
 
+  /// Pele lisa / maquiagem ao vivo.
+  final CameraBeauty beauty;
+
   CameraPreferences copyWith({
     bool? tipsEnabled,
     bool? voiceEnabled,
     bool? gridEnabled,
     bool? sharpEnabled,
     bool? maxResolution,
+    CameraBeauty? beauty,
   }) {
     return CameraPreferences(
       tipsEnabled: tipsEnabled ?? this.tipsEnabled,
@@ -61,6 +67,7 @@ class CameraPreferences {
       gridEnabled: gridEnabled ?? this.gridEnabled,
       sharpEnabled: sharpEnabled ?? this.sharpEnabled,
       maxResolution: maxResolution ?? this.maxResolution,
+      beauty: beauty ?? this.beauty,
     );
   }
 }
@@ -76,6 +83,7 @@ class CameraPreferencesNotifier extends StateNotifier<CameraPreferences> {
   static const _gridKey = 'camera_grid_enabled';
   static const _sharpKey = 'camera_sharp_enabled';
   static const _maxResKey = 'camera_max_resolution';
+  static const _beautyKey = 'camera_beauty_level';
 
   Future<void> _load() async {
     try {
@@ -86,6 +94,7 @@ class CameraPreferencesNotifier extends StateNotifier<CameraPreferences> {
         gridEnabled: prefs.getBool(_gridKey) ?? true,
         sharpEnabled: prefs.getBool(_sharpKey) ?? true,
         maxResolution: prefs.getBool(_maxResKey) ?? false,
+        beauty: CameraBeauty.fromIndex(prefs.getInt(_beautyKey)),
       );
     } catch (_) {}
   }
@@ -98,6 +107,7 @@ class CameraPreferencesNotifier extends StateNotifier<CameraPreferences> {
       await prefs.setBool(_gridKey, state.gridEnabled);
       await prefs.setBool(_sharpKey, state.sharpEnabled);
       await prefs.setBool(_maxResKey, state.maxResolution);
+      await prefs.setInt(_beautyKey, state.beauty.index);
     } catch (_) {}
   }
 
@@ -119,6 +129,13 @@ class CameraPreferencesNotifier extends StateNotifier<CameraPreferences> {
   void toggleMaxResolution() {
     state = state.copyWith(maxResolution: !state.maxResolution);
     _save();
+  }
+
+  /// Próximo nível: sem retoque → pele lisa → pele + maquiagem.
+  CameraBeauty cycleBeauty() {
+    state = state.copyWith(beauty: state.beauty.next);
+    _save();
+    return state.beauty;
   }
 
   void toggleGrid() {

@@ -14,6 +14,7 @@ import '../../../../core/theme/brand_visual.dart';
 import '../../../editor/filter_presets/filter_grade_engine.dart';
 import '../../../editor/filter_presets/filter_grade_provider.dart';
 import '../../../editor/filter_presets/filter_preset.dart';
+import '../../domain/camera_beauty.dart';
 import '../../domain/camera_filters.dart';
 import '../../domain/camera_tip.dart';
 import '../../domain/scene_kind.dart';
@@ -211,6 +212,7 @@ class _CameraPageState extends ConsumerState<CameraPage>
         faceModelPath: _faceModelPath,
       );
       await EditaiCamera.setFlash(_flash);
+      await _sendBeauty(prefs.beauty);
       if (!mounted) {
         await EditaiCamera.close();
         return;
@@ -371,14 +373,37 @@ class _CameraPageState extends ConsumerState<CameraPage>
   void _selectFilter(int index, List<FilterPreset> filters) {
     if (index < 0 || index >= filters.length || index == _filterIndex) return;
     HapticFeedback.selectionClick();
-    setState(() {
-      _filterIndex = index;
-      _filterToast = filters[index].name;
-    });
+    setState(() => _filterIndex = index);
+    _showToast(filters[index].name);
+  }
+
+  void _showToast(String text, {int ms = 900}) {
+    setState(() => _filterToast = text);
     _filterToastTimer?.cancel();
-    _filterToastTimer = Timer(const Duration(milliseconds: 900), () {
+    _filterToastTimer = Timer(Duration(milliseconds: ms), () {
       if (mounted) setState(() => _filterToast = null);
     });
+  }
+
+  Future<void> _sendBeauty(CameraBeauty beauty) async {
+    try {
+      await EditaiCamera.setBeauty(
+        smooth: beauty.smooth,
+        makeup: beauty.makeup,
+      );
+    } catch (_) {}
+  }
+
+  /// Botão "Beleza": sem retoque → pele lisa → pele + maquiagem.
+  void _cycleBeauty() {
+    HapticFeedback.selectionClick();
+    final next = ref.read(cameraPreferencesProvider.notifier).cycleBeauty();
+    _sendBeauty(next);
+    final live = _preview?.liveBeauty ?? false;
+    _showToast(
+      next.isOn && !live ? '${next.label}\n(aparece na foto)' : next.label,
+      ms: 1400,
+    );
   }
 
   Future<void> _toggleFlash() async {
@@ -619,6 +644,7 @@ class _CameraPageState extends ConsumerState<CameraPage>
                             padding: const EdgeInsets.only(top: 140),
                             child: Text(
                               _filterToast!,
+                              textAlign: TextAlign.center,
                               style: BrandVisual.title(
                                 size: 30,
                                 color: Colors.white,
@@ -666,6 +692,14 @@ class _CameraPageState extends ConsumerState<CameraPage>
                           ],
                           onChanged: _setZoom,
                         ),
+                      ),
+                    ),
+                    Positioned(
+                      right: 10,
+                      bottom: 8,
+                      child: _BeautyButton(
+                        beauty: prefs.beauty,
+                        onTap: _cycleBeauty,
                       ),
                     ),
                     if (_praise != null && tip == null)
@@ -1009,6 +1043,61 @@ class _BottomControls extends StatelessWidget {
               : null,
         ),
       ],
+    );
+  }
+}
+
+/// Botão "Beleza" no canto do preview (pele lisa / maquiagem).
+class _BeautyButton extends StatelessWidget {
+  const _BeautyButton({required this.beauty, required this.onTap});
+
+  final CameraBeauty beauty;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final on = beauty.isOn;
+    final color = on ? const Color(0xFFFF8FB1) : Colors.white;
+    return Semantics(
+      button: true,
+      label: 'Beleza: ${beauty.label}. Toque para mudar.',
+      child: GestureDetector(
+        onTap: onTap,
+        child: ExcludeSemantics(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Container(
+                width: 52,
+                height: 52,
+                decoration: BoxDecoration(
+                  shape: BoxShape.circle,
+                  color: Colors.black.withValues(alpha: 0.45),
+                  border: Border.all(color: color, width: on ? 2.5 : 1.5),
+                ),
+                child: Icon(
+                  beauty == CameraBeauty.skinMakeup
+                      ? Icons.brush_rounded
+                      : Icons.face_retouching_natural_rounded,
+                  color: color,
+                  size: 28,
+                ),
+              ),
+              const SizedBox(height: 3),
+              Text(
+                'Beleza',
+                style: BrandVisual.text(
+                  size: 13,
+                  weight: FontWeight.w800,
+                  color: color,
+                ).copyWith(
+                  shadows: const [Shadow(color: Colors.black, blurRadius: 6)],
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
     );
   }
 }

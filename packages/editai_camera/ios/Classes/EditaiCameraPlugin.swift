@@ -101,6 +101,13 @@ public class EditaiCameraPlugin: NSObject, FlutterPlugin, FlutterStreamHandler {
         x: CGFloat(args["x"] as? Double ?? 0.5), y: CGFloat(args["y"] as? Double ?? 0.5))
       result(nil)
 
+    case "setBeauty":
+      session?.setBeauty(
+        BeautySettings(
+          smooth: (args["smooth"] as? NSNumber)?.doubleValue ?? 0,
+          makeup: (args["makeup"] as? NSNumber)?.doubleValue ?? 0))
+      result(nil)
+
     case "takePicture":
       guard let session = session else {
         result(FlutterError(code: "not_open", message: "Câmera fechada", details: nil))

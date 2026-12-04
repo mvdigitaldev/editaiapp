@@ -1,6 +1,7 @@
 import AVFoundation
 import CoreImage
 import Flutter
+import Metal
 import UIKit
 
 /// Uma sessão de câmera: preview numa textura do Flutter + foto em qualidade
@@ -41,6 +42,25 @@ final class EditaiCameraSession: NSObject, FlutterTexture,
   private var pendingClarity: Double = 0
 
   private lazy var ciContext = CIContext(options: [.cacheIntermediates: false])
+
+  // Beleza ao vivo (pele lisa / maquiagem).
+  private let beautyLock = NSLock()
+  private var beauty = BeautySettings()
+  private var pendingBeauty = BeautySettings()
+  private let faceQueue = DispatchQueue(label: "editai.camera.faces", qos: .userInitiated)
+  private var faceBusy = false
+  private var trackedFaces: [FaceGeometry] = []
+  private var facesTime: CFAbsoluteTime = 0
+  private var beautyPool: CVPixelBufferPool?
+  private var beautyPoolSize: CGSize = .zero
+  private lazy var previewContext: CIContext = {
+    let options: [CIContextOption: Any] = [.cacheIntermediates: false]
+    if let device = MTLCreateSystemDefaultDevice() {
+      return CIContext(mtlDevice: device, options: options)
+    }
+    return CIContext(options: options)
+  }()
+  private let srgb = CGColorSpace(name: CGColorSpace.sRGB)!
 
   init(front: Bool, maxResolution: Bool, registry: FlutterTextureRegistry) {
     self.isFront = front
@@ -157,6 +177,7 @@ final class EditaiCameraSession: NSObject, FlutterTexture,
       "maxZoom": Double(maxZoomFactor / zoomBase),
       "hasFlash": device.hasFlash,
       "enhancement": "quality",
+      "liveBeauty": true,
     ]
     if let p = photoDimensions {
       info["photoMegapixels"] = Double(p.width) * Double(p.height) / 1_000_000
@@ -262,6 +283,19 @@ final class EditaiCameraSession: NSObject, FlutterTexture,
     }
   }
 
+  func setBeauty(_ settings: BeautySettings) {
+    beautyLock.lock()
+    beauty = settings
+    if !settings.isActive { trackedFaces = [] }
+    beautyLock.unlock()
+  }
+
+  private var currentBeauty: BeautySettings {
+    beautyLock.lock()
+    defer { beautyLock.unlock() }
+    return beauty
+  }
+
   // MARK: - Foto
 
   func takePicture(deviceRotation: Int, clarity: Double, completion: @escaping Completion) {
@@ -299,6 +333,7 @@ final class EditaiCameraSession: NSObject, FlutterTexture,
       }
 
       pendingClarity = clarity
+      pendingBeauty = currentBeauty
       photoCompletion = completion
       photoOutput.capturePhoto(with: settings, delegate: self)
     }
@@ -310,6 +345,7 @@ final class EditaiCameraSession: NSObject, FlutterTexture,
   ) {
     let completion = photoCompletion
     let clarity = pendingClarity
+    let beauty = pendingBeauty
     photoCompletion = nil
 
     guard error == nil, let data = photo.fileDataRepresentation() else {
@@ -322,7 +358,7 @@ final class EditaiCameraSession: NSObject, FlutterTexture,
 
     processQueue.async { [self] in
       do {
-        let result = try process(data: data, clarity: clarity)
+        let result = try process(data: data, clarity: clarity, beauty: beauty)
         completion?(.success(result))
       } catch let e as CameraError {
         completion?(.failure(e))
@@ -333,12 +369,19 @@ final class EditaiCameraSession: NSObject, FlutterTexture,
   }
 
   /// Aplica a orientação nos pixels, a nitidez/clareza e salva JPEG 95%.
-  private func process(data: Data, clarity: Double) throws -> [String: Any] {
+  private func process(data: Data, clarity: Double, beauty: BeautySettings) throws
+    -> [String: Any]
+  {
     guard var image = CIImage(data: data, options: [.applyOrientationProperty: true]) else {
       throw CameraError(code: "capture_failed", message: "Não foi possível ler a foto")
     }
     if clarity > 0 {
       image = Self.applyClarity(image, amount: clarity)
+    }
+    // Pele/maquiagem depois da nitidez (senão ela devolve as marcas).
+    if beauty.isActive {
+      let faces = BeautyRenderer.detectFaces(in: image)
+      image = BeautyRenderer.apply(image, faces: faces, settings: beauty)
     }
 
     let colorSpace =
@@ -405,8 +448,9 @@ final class EditaiCameraSession: NSObject, FlutterTexture,
         width: CVPixelBufferGetWidth(buffer), height: CVPixelBufferGetHeight(buffer))
       firstFrame.signal()
     }
+    let shown = beautify(buffer) ?? buffer
     bufferLock.lock()
-    latestBuffer = buffer
+    latestBuffer = shown
     bufferLock.unlock()
     registry.textureFrameAvailable(textureId)
 
@@ -416,6 +460,90 @@ final class EditaiCameraSession: NSObject, FlutterTexture,
       onStats?(stats)
     }
     sceneAnalyzer.submit(buffer, isFront: isFront)
+  }
+
+  /// Aplica pele/maquiagem no quadro do preview. nil = mostra o original.
+  private func beautify(_ buffer: CVPixelBuffer) -> CVPixelBuffer? {
+    let settings = currentBeauty
+    guard settings.isActive else { return nil }
+    trackFaces(buffer)
+
+    beautyLock.lock()
+    let faces = trackedFaces
+    let age = CFAbsoluteTimeGetCurrent() - facesTime
+    beautyLock.unlock()
+    guard !faces.isEmpty, age < 0.6 else { return nil }
+
+    let width = CVPixelBufferGetWidth(buffer)
+    let height = CVPixelBufferGetHeight(buffer)
+    guard let out = makePoolBuffer(width: width, height: height) else { return nil }
+    let input = CIImage(cvPixelBuffer: buffer, options: [.colorSpace: srgb])
+    let result = BeautyRenderer.apply(input, faces: faces, settings: settings)
+    previewContext.render(result, to: out, bounds: input.extent, colorSpace: srgb)
+    return out
+  }
+
+  /// Procura os pontos do rosto em paralelo, sem travar o preview.
+  private func trackFaces(_ buffer: CVPixelBuffer) {
+    beautyLock.lock()
+    let busy = faceBusy
+    if !busy { faceBusy = true }
+    beautyLock.unlock()
+    guard !busy else { return }
+
+    faceQueue.async { [weak self] in
+      guard let self = self else { return }
+      let found = BeautyRenderer.detectFaces(in: buffer)
+        .sorted { $0.box.midX < $1.box.midX }
+      self.beautyLock.lock()
+      self.trackedFaces = Self.steady(old: self.trackedFaces, new: found)
+      self.facesTime = CFAbsoluteTimeGetCurrent()
+      self.faceBusy = false
+      self.beautyLock.unlock()
+    }
+  }
+
+  /// Tira o "tremido" dos pontos quando o rosto está quase parado.
+  private static func steady(old: [FaceGeometry], new: [FaceGeometry]) -> [FaceGeometry] {
+    guard old.count == new.count else { return new }
+    return zip(old, new).map { o, n in
+      let op = o.allPoints, np = n.allPoints
+      guard op.count == np.count else { return n }
+      let moved = hypot(o.box.midX - n.box.midX, o.box.midY - n.box.midY)
+      guard moved < n.width * 0.04 else { return n }
+      let k: CGFloat = 0.55
+      let pts = zip(op, np).map {
+        CGPoint(x: $0.x + ($1.x - $0.x) * k, y: $0.y + ($1.y - $0.y) * k)
+      }
+      let box = CGRect(
+        x: o.box.minX + (n.box.minX - o.box.minX) * k,
+        y: o.box.minY + (n.box.minY - o.box.minY) * k,
+        width: o.box.width + (n.box.width - o.box.width) * k,
+        height: o.box.height + (n.box.height - o.box.height) * k)
+      return n.with(points: pts, box: box)
+    }
+  }
+
+  private func makePoolBuffer(width: Int, height: Int) -> CVPixelBuffer? {
+    let size = CGSize(width: width, height: height)
+    if beautyPool == nil || beautyPoolSize != size {
+      let attrs: [String: Any] = [
+        kCVPixelBufferPixelFormatTypeKey as String: kCVPixelFormatType_32BGRA,
+        kCVPixelBufferWidthKey as String: width,
+        kCVPixelBufferHeightKey as String: height,
+        kCVPixelBufferIOSurfacePropertiesKey as String: [:],
+        kCVPixelBufferMetalCompatibilityKey as String: true,
+      ]
+      var pool: CVPixelBufferPool?
+      CVPixelBufferPoolCreate(nil, [kCVPixelBufferPoolMinimumBufferCountKey: 4] as CFDictionary,
+        attrs as CFDictionary, &pool)
+      beautyPool = pool
+      beautyPoolSize = size
+    }
+    guard let pool = beautyPool else { return nil }
+    var out: CVPixelBuffer?
+    CVPixelBufferPoolCreatePixelBuffer(nil, pool, &out)
+    return out
   }
 
   /// Brilho médio (0–255) da imagem, do centro (40%×40%) e da borda.
