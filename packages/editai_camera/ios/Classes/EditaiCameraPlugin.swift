@@ -124,7 +124,9 @@ public class EditaiCameraPlugin: NSObject, FlutterPlugin, FlutterStreamHandler {
       }
       session.takePicture(
         deviceRotation: args["deviceRotation"] as? Int ?? 0,
-        clarity: args["clarity"] as? Double ?? 0
+        clarity: args["clarity"] as? Double ?? 0,
+        grade: Self.grade(from: args),
+        cropAspect: (args["cropAspect"] as? NSNumber)?.doubleValue ?? 0
       ) { outcome in
         DispatchQueue.main.async {
           switch outcome {
@@ -138,6 +140,15 @@ public class EditaiCameraPlugin: NSObject, FlutterPlugin, FlutterStreamHandler {
     default:
       result(FlutterMethodNotImplemented)
     }
+  }
+
+  private static func grade(from args: [String: Any]) -> PhotoGrade? {
+    let matrix = (args["colorMatrix"] as? [NSNumber])?.map { $0.doubleValue } ?? []
+    let vignette = (args["vignette"] as? NSNumber)?.doubleValue ?? 0
+    let film = (args["filmLook"] as? NSNumber)?.doubleValue ?? 0
+    let grade = PhotoGrade(
+      matrix: matrix.count == 20 ? matrix : [], vignette: vignette, film: film)
+    return grade.isActive ? grade : nil
   }
 
   private func closeSession() {

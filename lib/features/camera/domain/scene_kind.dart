@@ -7,6 +7,8 @@ enum SceneKind {
   flower,
   sunset,
   landscape,
+  building,
+  group,
   portrait,
   selfie,
 }
@@ -75,6 +77,21 @@ const Map<SceneKind, Set<String>> _sceneLabels = {
     'dusk',
     'afterglow'
   },
+  SceneKind.building: {
+    'building',
+    'structure',
+    'architecture',
+    'skyscraper',
+    'tower',
+    'monument',
+    'church',
+    'cathedral',
+    'castle',
+    'palace',
+    'temple',
+    'bridge',
+    'statue',
+  },
   SceneKind.landscape: {
     'mountain',
     'beach',
@@ -98,6 +115,37 @@ const Map<SceneKind, Set<String>> _sceneLabels = {
   },
 };
 
+/// Coisas que costumam "poluir" a foto: poste, placa, semáforo, outdoor…
+/// (nomes do Vision da Apple e do ML Kit do Google, em minúsculas).
+/// Fio de luz não entra: nenhuma das duas IAs reconhece.
+const Set<String> clutterLabels = {
+  'pole',
+  'flagpole',
+  'street_sign',
+  'traffic_light',
+  'traffic light',
+  'billboards',
+  'billboard',
+  'trash_can',
+  'crane_construction',
+  'signage',
+};
+
+/// Tem poluição visual na cena? Só vale na câmera traseira e fora de
+/// documento/comida (aí a pessoa está perto do assunto).
+bool hasVisualClutter({
+  required List<({String id, double confidence})> labels,
+  required bool isFrontCamera,
+  SceneKind? scene,
+  double minConfidence = 0.3,
+}) {
+  if (isFrontCamera) return false;
+  if (scene == SceneKind.document || scene == SceneKind.food) return false;
+  return labels.any(
+    (l) => l.confidence >= minConfidence && clutterLabels.contains(l.id),
+  );
+}
+
 /// Ordem de preferência quando mais de uma cena aparece.
 const _priority = [
   SceneKind.document,
@@ -106,6 +154,7 @@ const _priority = [
   SceneKind.food,
   SceneKind.flower,
   SceneKind.sunset,
+  SceneKind.building,
   SceneKind.landscape,
 ];
 
@@ -126,6 +175,7 @@ SceneKind? classifyScene({
     if (ids.any(_sceneLabels[kind]!.contains)) return kind;
   }
 
+  if (faces >= 3) return SceneKind.group;
   if (faces > 0) {
     if (isFrontCamera) return SceneKind.selfie;
     if ((faceArea ?? 0) > 0.015) return SceneKind.portrait;

@@ -1,8 +1,11 @@
-/// Retoque ao vivo da câmera: um botão só, que alterna entre os níveis.
+/// Retoque ao vivo da câmera. Dois botões independentes: "Beleza" liga a
+/// pele lisa e "Maquiagem" liga o batom/blush. (A ordem dos valores é a que
+/// fica salva no aparelho: só acrescentar no fim.)
 enum CameraBeauty {
   off(label: 'Sem retoque', hasSkin: false, hasMakeup: false),
   skin(label: 'Pele lisa', hasSkin: true, hasMakeup: false),
-  skinMakeup(label: 'Pele lisa + maquiagem', hasSkin: true, hasMakeup: true);
+  skinMakeup(label: 'Pele lisa + maquiagem', hasSkin: true, hasMakeup: true),
+  makeup(label: 'Maquiagem', hasSkin: false, hasMakeup: true);
 
   const CameraBeauty({
     required this.label,
@@ -16,7 +19,16 @@ enum CameraBeauty {
 
   bool get isOn => this != CameraBeauty.off;
 
-  CameraBeauty get next => values[(index + 1) % values.length];
+  /// O nível com a pele lisa e a maquiagem pedidas.
+  static CameraBeauty of({required bool skin, required bool makeup}) => skin
+      ? (makeup ? CameraBeauty.skinMakeup : CameraBeauty.skin)
+      : (makeup ? CameraBeauty.makeup : CameraBeauty.off);
+
+  /// Liga/desliga a pele lisa, mantendo a maquiagem como está.
+  CameraBeauty get toggledSkin => of(skin: !hasSkin, makeup: hasMakeup);
+
+  /// Liga/desliga a maquiagem, mantendo a pele lisa como está.
+  CameraBeauty get toggledMakeup => of(skin: hasSkin, makeup: !hasMakeup);
 
   /// Quanto de pele lisa (0–1) para a intensidade da barrinha.
   double smoothFor(double intensity) => hasSkin ? clampIntensity(intensity) : 0;

@@ -16,9 +16,12 @@ enum TipLogStatus {
 }
 
 class TipLogEntry {
-  TipLogEntry({required this.trigger, required this.lastShownAt});
+  TipLogEntry({required this.trigger, required this.lastShownAt, this.card});
 
   final CameraTipTrigger trigger;
+
+  /// O texto que apareceu (aulas por cena mudam a cada vez).
+  CameraTip? card;
   DateTime lastShownAt;
   TipLogStatus status = TipLogStatus.showing;
   int count = 1;
@@ -43,13 +46,14 @@ class TipLog {
         .toList();
   }
 
-  void shown(CameraTipTrigger t, DateTime now) {
+  void shown(CameraTipTrigger t, DateTime now, {CameraTip? card}) {
     final existing = _entries[t];
     if (existing == null) {
-      _entries[t] = TipLogEntry(trigger: t, lastShownAt: now);
+      _entries[t] = TipLogEntry(trigger: t, lastShownAt: now, card: card);
       return;
     }
     existing
+      ..card = card ?? existing.card
       ..count += 1
       ..lastShownAt = now
       ..status = TipLogStatus.showing;

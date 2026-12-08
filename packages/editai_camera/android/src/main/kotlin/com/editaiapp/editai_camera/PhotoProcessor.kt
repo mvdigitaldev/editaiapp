@@ -46,7 +46,7 @@ object PhotoProcessor {
     /** Acima disso não aplica clareza (memória); só endireita. */
     private const val CLARITY_MAX_PIXELS = 26_000_000L
 
-    fun process(input: File, output: File, clarity: Float, beauty: BeautySettings = BeautySettings(), portrait: Boolean = false): Pair<Int, Int> {
+    fun process(input: File, output: File, clarity: Float, beauty: BeautySettings = BeautySettings(), portrait: Boolean = false, grade: PhotoGrade = PhotoGrade(null, 0f), cropAspect: Float = 0f): Pair<Int, Int> {
         val orientation = ExifInterface(input.absolutePath)
             .getAttributeInt(ExifInterface.TAG_ORIENTATION, ExifInterface.ORIENTATION_NORMAL)
 
@@ -54,7 +54,9 @@ object PhotoProcessor {
         BitmapFactory.decodeFile(input.absolutePath, bounds)
         val pixels = bounds.outWidth.toLong() * bounds.outHeight
 
-        if (orientation == ExifInterface.ORIENTATION_NORMAL && !beauty.isActive && !portrait && (clarity <= 0f || pixels > CLARITY_MAX_PIXELS)) {
+        val crop = cropAspect > 0f && cropAspect < 1f &&
+            needsCrop(bounds.outWidth, bounds.outHeight, cropAspect)
+        if (orientation == ExifInterface.ORIENTATION_NORMAL && !crop && !beauty.isActive && !portrait && !grade.isActive && (clarity <= 0f || pixels > CLARITY_MAX_PIXELS)) {
             input.copyTo(output, overwrite = true)
             return bounds.outWidth to bounds.outHeight
         }
@@ -62,6 +64,8 @@ object PhotoProcessor {
         var bitmap = BitmapFactory.decodeFile(input.absolutePath)
             ?: throw IllegalStateException("Foto ilegível")
         bitmap = applyOrientation(bitmap, orientation)
+        // Recorte no formato pedido (ex.: 9:16) antes do resto: menos pixels.
+        if (crop) bitmap = centerCrop(bitmap, cropAspect)
         if (clarity > 0f && pixels <= CLARITY_MAX_PIXELS) {
             val before = bitmap
             bitmap = try {
@@ -70,7 +74,8 @@ object PhotoProcessor {
                 before // a cópia não chegou a ser feita; o original segue válido
             }
         }
-        if ((beauty.isActive || portrait) && pixels <= CLARITY_MAX_PIXELS) {
+        val effects = (beauty.isActive || portrait) && pixels <= CLARITY_MAX_PIXELS
+        if (effects || grade.isActive) {
             // Pele/maquiagem depois da nitidez (senão ela devolve as marcas).
             if (!bitmap.isMutable || bitmap.config != Bitmap.Config.ARGB_8888) {
                 val copy = try {
@@ -84,14 +89,41 @@ object PhotoProcessor {
                 }
             }
             if (bitmap.isMutable) {
-                Beauty.apply(bitmap, beauty)
-                if (portrait) Portrait.apply(bitmap)
+                if (effects) {
+                    Beauty.apply(bitmap, beauty)
+                    if (portrait) Portrait.apply(bitmap)
+                }
+                // Filtro de cor (igual ao preview) por último.
+                if (grade.isActive) Grade.apply(bitmap, grade)
             }
         }
         FileOutputStream(output).use { bitmap.compress(Bitmap.CompressFormat.JPEG, 95, it) }
         val size = bitmap.width to bitmap.height
         bitmap.recycle()
         return size
+    }
+
+    private fun needsCrop(w: Int, h: Int, r: Float): Boolean {
+        val short = minOf(w, h).toFloat()
+        val long = maxOf(w, h).toFloat()
+        return long > 0 && kotlin.math.abs(short / long - r) > 0.01f
+    }
+
+    /** Recorta no centro para lado menor ÷ lado maior = [r], na mesma orientação. */
+    private fun centerCrop(src: Bitmap, r: Float): Bitmap {
+        val w = src.width
+        val h = src.height
+        var cw = w
+        var ch = h
+        if (w <= h) {
+            if (w.toFloat() / h > r) cw = Math.round(h * r) else ch = Math.round(w / r)
+        } else {
+            if (h.toFloat() / w > r) ch = Math.round(w * r) else cw = Math.round(h / r)
+        }
+        if (cw == w && ch == h) return src
+        val out = Bitmap.createBitmap(src, (w - cw) / 2, (h - ch) / 2, cw, ch)
+        if (out !== src) src.recycle()
+        return out
     }
 
     private fun applyOrientation(src: Bitmap, orientation: Int): Bitmap {

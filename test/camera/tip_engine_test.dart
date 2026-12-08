@@ -32,6 +32,100 @@ void main() {
     });
   });
 
+  group('gatilhos do Fabiano', () {
+    test('selfie com o celular colado no rosto', () {
+      final e = TipEngine();
+      const close = SceneSignals(isFrontCamera: true, faces: 1, faceArea: 0.3);
+      const ok = SceneSignals(isFrontCamera: true, faces: 1, faceArea: 0.12);
+      expect(
+          e.activeTriggers(close), contains(CameraTipTrigger.selfieTooClose));
+      expect(e.activeTriggers(ok),
+          isNot(contains(CameraTipTrigger.selfieTooClose)));
+      // Câmera de trás com rosto grande é retrato de perto, não selfie.
+      expect(
+        e.activeTriggers(const SceneSignals(faces: 1, faceArea: 0.3)),
+        isNot(contains(CameraTipTrigger.selfieTooClose)),
+      );
+    });
+
+    test('afastou o celular: some e conta como acerto', () {
+      final e = TipEngine();
+      const close = SceneSignals(isFrontCamera: true, faces: 1, faceArea: 0.3);
+      const ok = SceneSignals(isFrontCamera: true, faces: 1, faceArea: 0.12);
+      e.update(close, at(0));
+      expect(e.update(close, at(1300)), CameraTipTrigger.selfieTooClose);
+      e.update(ok, at(1400));
+      e.update(ok, at(2400));
+      expect(e.takeResolved(), CameraTipTrigger.selfieTooClose);
+    });
+
+    test('zoom alto, grupo, prédio e muitas fotos', () {
+      final e = TipEngine();
+      expect(e.activeTriggers(const SceneSignals(zoom: 8)),
+          contains(CameraTipTrigger.zoomHigh));
+      expect(e.activeTriggers(const SceneSignals(zoom: 2)),
+          isNot(contains(CameraTipTrigger.zoomHigh)));
+      expect(e.activeTriggers(const SceneSignals(scene: SceneKind.group)),
+          contains(CameraTipTrigger.sceneGroup));
+      expect(e.activeTriggers(const SceneSignals(scene: SceneKind.building)),
+          contains(CameraTipTrigger.sceneBuilding));
+      expect(e.activeTriggers(const SceneSignals(recentShots: 4)),
+          contains(CameraTipTrigger.manyAttempts));
+      expect(e.activeTriggers(const SceneSignals(recentShots: 2)),
+          isNot(contains(CameraTipTrigger.manyAttempts)));
+    });
+
+    test('pés cortados só na câmera traseira', () {
+      final e = TipEngine();
+      expect(e.activeTriggers(const SceneSignals(feetCut: true)),
+          contains(CameraTipTrigger.feetCut));
+      expect(
+          e.activeTriggers(
+              const SceneSignals(feetCut: true, isFrontCamera: true)),
+          isNot(contains(CameraTipTrigger.feetCut)));
+    });
+
+    test('poste ou placa na paisagem = poluição visual', () {
+      const pole = [(id: 'pole', confidence: 0.6)];
+      expect(
+        hasVisualClutter(
+            labels: pole, isFrontCamera: false, scene: SceneKind.landscape),
+        isTrue,
+      );
+      expect(hasVisualClutter(labels: pole, isFrontCamera: true), isFalse);
+      expect(
+        hasVisualClutter(
+            labels: pole, isFrontCamera: false, scene: SceneKind.document),
+        isFalse,
+      );
+      expect(
+        hasVisualClutter(
+          labels: const [(id: 'pole', confidence: 0.1)],
+          isFrontCamera: false,
+        ),
+        isFalse,
+      );
+      final e = TipEngine();
+      expect(e.activeTriggers(const SceneSignals(visualClutter: true)),
+          contains(CameraTipTrigger.visualClutter));
+    });
+
+    test('três rostos = grupo; prédio pelos rótulos da IA', () {
+      expect(
+        classifyScene(labels: const [], faces: 3, isFrontCamera: false),
+        SceneKind.group,
+      );
+      expect(
+        classifyScene(
+          labels: const [(id: 'structure', confidence: 0.8)],
+          faces: 0,
+          isFrontCamera: false,
+        ),
+        SceneKind.building,
+      );
+    });
+  });
+
   group('TipEngine', () {
     test('só mostra a dica depois de a situação durar um pouco', () {
       final e = TipEngine();

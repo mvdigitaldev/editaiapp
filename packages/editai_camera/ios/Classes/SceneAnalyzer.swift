@@ -56,7 +56,8 @@ final class SceneAnalyzer {
     let faces = VNDetectFaceLandmarksRequest()
     var requests: [VNRequest] = [classify, faces]
     let horizon = VNDetectHorizonRequest()
-    if !isFront { requests.append(horizon) }
+    let body = VNDetectHumanBodyPoseRequest()
+    if !isFront { requests.append(contentsOf: [horizon, body]) }
 
     // O buffer já chega em pé (retrato).
     let handler = VNImageRequestHandler(cvPixelBuffer: buffer, orientation: .up, options: [:])
@@ -70,7 +71,7 @@ final class SceneAnalyzer {
 
     let labels = (classify.results ?? [])
       .filter { $0.confidence >= 0.25 }
-      .prefix(8)
+      .prefix(12)
       .map { ["id": $0.identifier, "confidence": Double($0.confidence)] }
     payload["labels"] = Array(labels)
 
@@ -88,6 +89,11 @@ final class SceneAnalyzer {
         }
         return eyeOpenness(l) < 0.16 && eyeOpenness(r) < 0.16
       }
+    }
+
+    if !isFront, let bodies = body.results, !bodies.isEmpty {
+      payload["bodies"] = bodies.count
+      payload["feetCut"] = bodies.contains { feetCut($0) }
     }
 
     if let h = horizon.results?.first {
@@ -116,6 +122,30 @@ final class SceneAnalyzer {
   }
 
   private static func area(_ r: CGRect) -> CGFloat { r.width * r.height }
+
+  /// Pessoa de corpo inteiro com os pés fora da foto: os joelhos aparecem,
+  /// mas os tornozelos não (ou estão colados na borda de baixo).
+  /// Coordenadas do Vision: (0,0) embaixo à esquerda.
+  private static func feetCut(_ obs: VNHumanBodyPoseObservation) -> Bool {
+    guard let pts = try? obs.recognizedPoints(.all) else { return false }
+    func seen(_ name: VNHumanBodyPoseObservation.JointName) -> VNRecognizedPoint? {
+      guard let p = pts[name], p.confidence >= 0.3 else { return nil }
+      return p
+    }
+    let knees = [seen(.leftKnee), seen(.rightKnee)].compactMap { $0 }
+    let hips = [seen(.leftHip), seen(.rightHip)].compactMap { $0 }
+    // Só conta quem está grande o bastante e mostrando as pernas.
+    guard !knees.isEmpty, !hips.isEmpty else { return false }
+    let hipY = hips.map { $0.location.y }.max() ?? 0
+    let kneeY = knees.map { $0.location.y }.min() ?? 0
+    guard hipY - kneeY > 0.08 else { return false }
+    let ankles = [seen(.leftAnkle), seen(.rightAnkle)].compactMap { $0 }
+    if ankles.isEmpty {
+      // Joelho perto da borda de baixo: a canela (e o pé) ficou de fora.
+      return kneeY < 0.25
+    }
+    return (ankles.map { $0.location.y }.min() ?? 1) < 0.02
+  }
 
   /// Altura/largura do contorno do olho (aberto ~0.3, fechado < 0.1).
   private static func eyeOpenness(_ eye: VNFaceLandmarkRegion2D) -> CGFloat {

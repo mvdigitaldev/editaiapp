@@ -1,8 +1,12 @@
+import 'package:audioplayers/audioplayers.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:flutter_tts/flutter_tts.dart';
 
 import '../../../../core/theme/brand_visual.dart';
 import '../../domain/camera_tip.dart';
+import '../../domain/fabiano_voice.dart';
+import '../../domain/photo_tip_library.dart';
 import '../../domain/tip_log.dart';
 import '../providers/camera_providers.dart';
 import 'camera_tip_card.dart';
@@ -38,7 +42,7 @@ Future<void> showCameraTipsSheet(
   );
 }
 
-class _CameraTipsSheet extends ConsumerWidget {
+class _CameraTipsSheet extends ConsumerStatefulWidget {
   const _CameraTipsSheet({
     required this.entries,
     required this.title,
@@ -52,7 +56,58 @@ class _CameraTipsSheet extends ConsumerWidget {
   final bool showSettings;
 
   @override
-  Widget build(BuildContext context, WidgetRef ref) {
+  ConsumerState<_CameraTipsSheet> createState() => _CameraTipsSheetState();
+}
+
+class _CameraTipsSheetState extends ConsumerState<_CameraTipsSheet> {
+  final _player = AudioPlayer();
+  final _tts = FlutterTts();
+
+  /// Texto que está tocando agora (para o botão virar "parar").
+  String? _playing;
+
+  @override
+  void initState() {
+    super.initState();
+    _tts.setLanguage('pt-BR').catchError((_) => null);
+    _player.onPlayerComplete.listen((_) {
+      if (mounted) setState(() => _playing = null);
+    });
+    _tts.setCompletionHandler(() {
+      if (mounted) setState(() => _playing = null);
+    });
+  }
+
+  @override
+  void dispose() {
+    _player.dispose();
+    _tts.stop();
+    super.dispose();
+  }
+
+  /// Toca a frase com a voz do Fabiano (ou a do celular, se não tiver).
+  Future<void> _play(String text, String? asset) async {
+    await _player.stop();
+    await _tts.stop();
+    if (_playing == text) {
+      setState(() => _playing = null);
+      return;
+    }
+    setState(() => _playing = text);
+    try {
+      if (asset == null) throw StateError('sem áudio');
+      await _player.play(AssetSource(asset));
+    } catch (_) {
+      await _tts.speak(text);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final entries = widget.entries;
+    final title = widget.title;
+    final emptyMessage = widget.emptyMessage;
+    final showSettings = widget.showSettings;
     final tips = ref.watch(cameraTipsProvider).valueOrNull ?? defaultCameraTips;
     final prefs = ref.watch(cameraPreferencesProvider);
     final notifier = ref.read(cameraPreferencesProvider.notifier);
@@ -124,7 +179,16 @@ class _CameraTipsSheet extends ConsumerWidget {
           )
         else
           for (final e in entries)
-            _TipRow(tip: tipFor(e.trigger), status: e.status),
+            Builder(builder: (_) {
+              final tip = e.card ?? tipFor(e.trigger);
+              final spoken = spokenTipText(tip);
+              return _TipRow(
+                tip: tip,
+                status: e.status,
+                playing: _playing == spoken,
+                onPlay: () => _play(spoken, fabianoTipAsset(tip)),
+              );
+            }),
         if (!showSettings) ...[
           const SizedBox(height: 16),
           Text(
@@ -158,7 +222,13 @@ class _CameraTipsSheet extends ConsumerWidget {
           ),
           Expanded(
             child: TabBarView(
-              children: [sessionList, _LearnList(tipFor: tipFor)],
+              children: [
+                sessionList,
+                _LearnList(
+                  playing: _playing,
+                  onPlay: (t) => _play(t.text, fabianoLibraryAsset(t)),
+                ),
+              ],
             ),
           ),
         ],
@@ -167,50 +237,12 @@ class _CameraTipsSheet extends ConsumerWidget {
   }
 }
 
-/// Lições do fotógrafo por assunto + como usar os botões da câmera.
+/// Todas as dicas do Fabiano por assunto + como usar os botões da câmera.
 class _LearnList extends StatelessWidget {
-  const _LearnList({required this.tipFor});
+  const _LearnList({required this.playing, required this.onPlay});
 
-  final CameraTip Function(CameraTipTrigger) tipFor;
-
-  static const _groups = <(String, List<CameraTipTrigger>)>[
-    (
-      'Luz',
-      [
-        CameraTipTrigger.tooDark,
-        CameraTipTrigger.faceDark,
-        CameraTipTrigger.backlit,
-        CameraTipTrigger.sceneSunset,
-      ],
-    ),
-    (
-      'Celular firme e reto',
-      [
-        CameraTipTrigger.tilted,
-        CameraTipTrigger.horizonTilted,
-        CameraTipTrigger.shaky,
-      ],
-    ),
-    (
-      'Pessoas',
-      [
-        CameraTipTrigger.scenePortrait,
-        CameraTipTrigger.sceneSelfie,
-        CameraTipTrigger.sceneChild,
-        CameraTipTrigger.eyesClosed,
-      ],
-    ),
-    (
-      'Bichos, comida e lugares',
-      [
-        CameraTipTrigger.scenePet,
-        CameraTipTrigger.sceneFood,
-        CameraTipTrigger.sceneFlower,
-        CameraTipTrigger.sceneLandscape,
-        CameraTipTrigger.sceneDocument,
-      ],
-    ),
-  ];
+  final String? playing;
+  final ValueChanged<PhotoTip> onPlay;
 
   static const _features = <(IconData, String, String)>[
     (
@@ -221,8 +253,13 @@ class _LearnList extends StatelessWidget {
     (
       Icons.face_retouching_natural_rounded,
       'Beleza',
-      'Cada toque muda: pele lisa, depois pele lisa com maquiagem. '
-          'A barrinha deixa mais leve ou mais forte.',
+      'Deixa a pele lisa. A barrinha deixa mais leve ou mais forte.',
+    ),
+    (
+      Icons.brush_rounded,
+      'Maquiagem',
+      'Coloca batom e um pouco de cor no rosto. Escolha a cor do batom nas '
+          'bolinhas. Pode usar junto com a Beleza ou sozinha.',
     ),
     (
       Icons.portrait_rounded,
@@ -241,6 +278,13 @@ class _LearnList extends StatelessWidget {
       'Voz',
       'Ligue e diga "XIS" para tirar a foto sem encostar no celular.',
     ),
+    (
+      Icons.flash_on_rounded,
+      'Flash retrô',
+      'Um dos filtros. Imita as câmeras antigas: o flash sempre dispara, '
+          'o rosto fica bem iluminado e o fundo escurece. Fica lindo à '
+          'noite e em festas. Na câmera da frente, a tela acende como flash.',
+    ),
   ];
 
   @override
@@ -248,15 +292,155 @@ class _LearnList extends StatelessWidget {
     return ListView(
       padding: const EdgeInsets.fromLTRB(20, 12, 20, 32),
       children: [
-        for (final (name, triggers) in _groups) ...[
-          _SectionTitle(name),
-          for (final t in triggers) _TipRow(tip: tipFor(t)),
-          const SizedBox(height: 12),
-        ],
+        Padding(
+          padding: const EdgeInsets.only(bottom: 12),
+          child: Text(
+            'Toque num assunto para ver as dicas. O botão ▶ lê a dica '
+            'com a voz do Fabiano.',
+            style: BrandVisual.text(size: 16, color: Colors.white70),
+          ),
+        ),
+        for (final category in PhotoTipCategory.values)
+          _CategoryTile(
+            category: category,
+            tips: [
+              for (final t in photoTipLibrary)
+                if (t.category == category) t,
+            ],
+            playing: playing,
+            onPlay: onPlay,
+          ),
+        const SizedBox(height: 16),
         const _SectionTitle('Os botões da câmera'),
         for (final (icon, name, text) in _features)
           _FeatureRow(icon: icon, title: name, text: text),
       ],
+    );
+  }
+}
+
+class _CategoryTile extends StatelessWidget {
+  const _CategoryTile({
+    required this.category,
+    required this.tips,
+    required this.playing,
+    required this.onPlay,
+  });
+
+  final PhotoTipCategory category;
+  final List<PhotoTip> tips;
+  final String? playing;
+  final ValueChanged<PhotoTip> onPlay;
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      margin: const EdgeInsets.only(bottom: 10),
+      decoration: BoxDecoration(
+        color: Colors.white.withValues(alpha: 0.06),
+        borderRadius: BorderRadius.circular(16),
+      ),
+      child: Theme(
+        data: Theme.of(context).copyWith(dividerColor: Colors.transparent),
+        child: ExpansionTile(
+          shape: const RoundedRectangleBorder(),
+          collapsedShape: const RoundedRectangleBorder(),
+          iconColor: const Color(0xFFFFC83D),
+          collapsedIconColor: Colors.white70,
+          leading: Icon(
+            _categoryIcon(category),
+            color: const Color(0xFFFFC83D),
+            size: 28,
+          ),
+          title: Text(
+            category.label,
+            style: BrandVisual.title(size: 19, color: Colors.white),
+          ),
+          subtitle: Text(
+            '${tips.length} dicas',
+            style: BrandVisual.text(size: 14, color: Colors.white60),
+          ),
+          childrenPadding: const EdgeInsets.fromLTRB(12, 0, 8, 10),
+          children: [
+            for (final t in tips)
+              _LibraryTipRow(
+                tip: t,
+                playing: playing == t.text,
+                onPlay: () => onPlay(t),
+              ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+IconData _categoryIcon(PhotoTipCategory c) => switch (c) {
+      PhotoTipCategory.selfie => Icons.camera_front_rounded,
+      PhotoTipCategory.people => Icons.groups_rounded,
+      PhotoTipCategory.kidsPets => Icons.child_care_rounded,
+      PhotoTipCategory.nature => Icons.local_florist_rounded,
+      PhotoTipCategory.landscape => Icons.landscape_rounded,
+      PhotoTipCategory.composition => Icons.grid_on_rounded,
+      PhotoTipCategory.framing => Icons.crop_rounded,
+      PhotoTipCategory.light => Icons.wb_sunny_rounded,
+      PhotoTipCategory.sharpness => Icons.center_focus_strong_rounded,
+      PhotoTipCategory.creativity => Icons.lightbulb_rounded,
+    };
+
+class _LibraryTipRow extends StatelessWidget {
+  const _LibraryTipRow({
+    required this.tip,
+    required this.playing,
+    required this.onPlay,
+  });
+
+  final PhotoTip tip;
+  final bool playing;
+  final VoidCallback onPlay;
+
+  @override
+  Widget build(BuildContext context) {
+    return Padding(
+      padding: const EdgeInsets.symmetric(vertical: 4),
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.center,
+        children: [
+          Expanded(
+            child: Text(
+              tip.text,
+              style: BrandVisual.text(size: 17, color: Colors.white),
+            ),
+          ),
+          _PlayButton(playing: playing, onPressed: onPlay, text: tip.text),
+        ],
+      ),
+    );
+  }
+}
+
+class _PlayButton extends StatelessWidget {
+  const _PlayButton({
+    required this.playing,
+    required this.onPressed,
+    required this.text,
+  });
+
+  final bool playing;
+  final VoidCallback onPressed;
+  final String text;
+
+  @override
+  Widget build(BuildContext context) {
+    return IconButton(
+      tooltip: playing ? 'Parar' : 'Ouvir a dica',
+      onPressed: onPressed,
+      iconSize: 34,
+      icon: Icon(
+        playing ? Icons.stop_circle_rounded : Icons.play_circle_fill_rounded,
+        color: const Color(0xFFFFC83D),
+        semanticLabel: playing ? 'Parar' : 'Ouvir: $text',
+      ),
     );
   }
 }
@@ -368,10 +552,17 @@ class _Toggle extends StatelessWidget {
 }
 
 class _TipRow extends StatelessWidget {
-  const _TipRow({required this.tip, this.status});
+  const _TipRow({
+    required this.tip,
+    this.status,
+    this.playing = false,
+    this.onPlay,
+  });
 
   final CameraTip tip;
   final TipLogStatus? status;
+  final bool playing;
+  final VoidCallback? onPlay;
 
   @override
   Widget build(BuildContext context) {
@@ -383,75 +574,74 @@ class _TipRow extends StatelessWidget {
       null => (null, Colors.white54),
     };
 
-    return Semantics(
-      container: true,
-      label: [tip.title, tip.message, if (statusText != null) statusText]
-          .join('. '),
-      child: ExcludeSemantics(
-        child: Container(
-          margin: const EdgeInsets.only(bottom: 10),
-          padding: const EdgeInsets.all(14),
-          decoration: BoxDecoration(
-            color: Colors.white.withValues(alpha: 0.06),
-            borderRadius: BorderRadius.circular(16),
+    return Container(
+      margin: const EdgeInsets.only(bottom: 10),
+      padding: const EdgeInsets.all(14),
+      decoration: BoxDecoration(
+        color: Colors.white.withValues(alpha: 0.06),
+        borderRadius: BorderRadius.circular(16),
+      ),
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Container(
+            width: 40,
+            height: 40,
+            decoration: const BoxDecoration(
+              color: Color(0xFFFFC83D),
+              shape: BoxShape.circle,
+            ),
+            child: Icon(
+              cameraTipIcon(tip.trigger),
+              color: BrandVisual.navy,
+              size: 22,
+            ),
           ),
-          child: Row(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Container(
-                width: 40,
-                height: 40,
-                decoration: const BoxDecoration(
-                  color: Color(0xFFFFC83D),
-                  shape: BoxShape.circle,
+          const SizedBox(width: 12),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  tip.title,
+                  style: BrandVisual.title(size: 18, color: Colors.white),
                 ),
-                child: Icon(
-                  cameraTipIcon(tip.trigger),
-                  color: BrandVisual.navy,
-                  size: 22,
+                const SizedBox(height: 2),
+                Text(
+                  tip.message,
+                  style: BrandVisual.text(size: 16, color: Colors.white70),
                 ),
-              ),
-              const SizedBox(width: 12),
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text(
-                      tip.title,
-                      style: BrandVisual.title(size: 18, color: Colors.white),
+                if (tip.detail != null && tip.detail!.isNotEmpty) ...[
+                  const SizedBox(height: 4),
+                  Text(
+                    tip.detail!,
+                    style: BrandVisual.text(
+                      size: 15,
+                      color: Colors.white60,
                     ),
-                    const SizedBox(height: 2),
-                    Text(
-                      tip.message,
-                      style: BrandVisual.text(size: 16, color: Colors.white70),
+                  ),
+                ],
+                if (statusText != null) ...[
+                  const SizedBox(height: 6),
+                  Text(
+                    statusText,
+                    style: BrandVisual.text(
+                      size: 14,
+                      weight: FontWeight.w800,
+                      color: statusColor,
                     ),
-                    if (tip.detail != null && tip.detail!.isNotEmpty) ...[
-                      const SizedBox(height: 4),
-                      Text(
-                        tip.detail!,
-                        style: BrandVisual.text(
-                          size: 15,
-                          color: Colors.white60,
-                        ),
-                      ),
-                    ],
-                    if (statusText != null) ...[
-                      const SizedBox(height: 6),
-                      Text(
-                        statusText,
-                        style: BrandVisual.text(
-                          size: 14,
-                          weight: FontWeight.w800,
-                          color: statusColor,
-                        ),
-                      ),
-                    ],
-                  ],
-                ),
-              ),
-            ],
+                  ),
+                ],
+              ],
+            ),
           ),
-        ),
+          if (onPlay != null)
+            _PlayButton(
+              playing: playing,
+              onPressed: onPlay!,
+              text: spokenTipText(tip),
+            ),
+        ],
       ),
     );
   }

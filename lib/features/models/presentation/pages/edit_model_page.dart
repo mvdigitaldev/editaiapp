@@ -41,7 +41,7 @@ class _EditModelPageState extends ConsumerState<EditModelPage> {
     if (modeloId == null || modeloId.isEmpty) {
       ScaffoldMessenger.of(context).showSnackBar(
         const SnackBar(
-          content: Text('Modelo invÃ¡lido. Volte e tente novamente.'),
+          content: Text('Modelo inválido. Volte e tente novamente.'),
         ),
       );
       return;
@@ -67,7 +67,7 @@ class _EditModelPageState extends ConsumerState<EditModelPage> {
         setState(() => _isLoading = false);
         if (!mounted) return;
         ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(content: Text('FaÃ§a login para continuar.')),
+          const SnackBar(content: Text('Faça login para continuar.')),
         );
         return;
       }
@@ -79,7 +79,7 @@ class _EditModelPageState extends ConsumerState<EditModelPage> {
         if (!mounted) return;
         ScaffoldMessenger.of(context).showSnackBar(
           const SnackBar(
-            content: Text('SessÃ£o invÃ¡lida. Saia e entre de novo no app.'),
+            content: Text('Sessão inválida. Saia e entre de novo no app.'),
           ),
         );
         return;
@@ -182,7 +182,7 @@ class _EditModelPageState extends ConsumerState<EditModelPage> {
         } else if (statusCode == 404) {
           ScaffoldMessenger.of(context).showSnackBar(
             const SnackBar(
-              content: Text('Modelo nÃ£o encontrado. Volte e tente novamente.'),
+              content: Text('Modelo não encontrado. Volte e tente novamente.'),
             ),
           );
         } else if (statusCode == 502) {
@@ -199,7 +199,7 @@ class _EditModelPageState extends ConsumerState<EditModelPage> {
             SnackBar(
               content: Text(
                 errMsg ??
-                    'Erro ao comunicar com o servidor. Verifique sua conexÃ£o e tente novamente.',
+                    'Erro ao comunicar com o servidor. Verifique sua conexão e tente novamente.',
               ),
             ),
           );
@@ -208,7 +208,7 @@ class _EditModelPageState extends ConsumerState<EditModelPage> {
         ScaffoldMessenger.of(context).showSnackBar(
           const SnackBar(
             content: Text(
-              'Erro ao comunicar com o servidor. Verifique sua conexÃ£o e tente novamente.',
+              'Erro ao comunicar com o servidor. Verifique sua conexão e tente novamente.',
             ),
           ),
         );
@@ -343,7 +343,7 @@ class _EditModelPageState extends ConsumerState<EditModelPage> {
                                 modeloPromptPadrao.isNotEmpty) ...[
                               const SizedBox(height: 16),
                               Text(
-                                'Prompt que serÃ¡ aplicado',
+                                'Prompt que será aplicado',
                                 style: AppTextStyles.labelSmall.copyWith(
                                   color: isDark
                                       ? AppColors.textTertiary
@@ -396,7 +396,7 @@ class _EditModelPageState extends ConsumerState<EditModelPage> {
                               ScaffoldMessenger.of(context).showSnackBar(
                                 const SnackBar(
                                   content: Text(
-                                    'CrÃ©ditos insuficientes. Compre mais para continuar.',
+                                    'Créditos insuficientes. Compre mais para continuar.',
                                   ),
                                 ),
                               );

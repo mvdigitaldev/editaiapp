@@ -16,8 +16,8 @@ class _GridPainter extends CustomPainter {
   @override
   void paint(Canvas canvas, Size size) {
     final paint = Paint()
-      ..color = Colors.white.withValues(alpha: 0.45)
-      ..strokeWidth = 1;
+      ..color = Colors.white.withValues(alpha: 0.22)
+      ..strokeWidth = 0.8;
     for (var i = 1; i < 3; i++) {
       final x = size.width * i / 3;
       final y = size.height * i / 3;

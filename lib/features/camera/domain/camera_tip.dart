@@ -9,27 +9,40 @@ enum CameraTipTrigger {
   tooDark('too_dark'),
   faceDark('face_dark'),
   backlit('backlit'),
+  selfieTooClose('selfie_too_close'),
   eyesClosed('eyes_closed'),
   shaky('shaky'),
+  feetCut('feet_cut'),
+  zoomHigh('zoom_high'),
 
   // Aulas rápidas por tipo de cena (aparecem uma vez e somem sozinhas).
-  sceneChild('scene_child'),
-  scenePet('scene_pet'),
-  sceneFood('scene_food'),
-  sceneSunset('scene_sunset'),
-  sceneLandscape('scene_landscape'),
-  sceneDocument('scene_document'),
-  sceneFlower('scene_flower'),
-  scenePortrait('scene_portrait'),
-  sceneSelfie('scene_selfie');
+  /// Poste, placa, semáforo… na foto ("poluição visual").
+  visualClutter('visual_clutter', lesson: true),
+  sceneChild('scene_child', lesson: true),
+  scenePet('scene_pet', lesson: true),
+  sceneGroup('scene_group', lesson: true),
+  sceneFood('scene_food', lesson: true),
+  sceneSunset('scene_sunset', lesson: true),
+  sceneLandscape('scene_landscape', lesson: true),
+  sceneBuilding('scene_building', lesson: true),
+  sceneDocument('scene_document', lesson: true),
+  sceneFlower('scene_flower', lesson: true),
+  scenePortrait('scene_portrait', lesson: true),
+  sceneSelfie('scene_selfie', lesson: true),
 
-  const CameraTipTrigger(this.key);
+  /// Várias fotos seguidas da mesma cena: sugestão criativa, sem dizer que
+  /// a pessoa está errando.
+  manyAttempts('many_attempts', lesson: true);
+
+  const CameraTipTrigger(this.key, {this.lesson = false});
 
   /// Chave usada na tabela `camera_tips` do Supabase.
   final String key;
 
+  final bool lesson;
+
   /// Dica educativa (por cena): some sozinha e não repete logo.
-  bool get isLesson => key.startsWith('scene_');
+  bool get isLesson => lesson;
 
   static CameraTipTrigger? fromKey(String? key) {
     for (final t in values) {
@@ -46,9 +59,14 @@ class CameraTip {
     required this.title,
     required this.message,
     this.detail,
+    this.libraryId,
   });
 
   final CameraTipTrigger trigger;
+
+  /// Dica da biblioteca do Fabiano ([PhotoTip.id]) quando o cartão é uma
+  /// delas. A voz fala só a frase dela, sem o título.
+  final String? libraryId;
 
   /// Frase curta, imperativa (até ~8 palavras). Ex.: "Deixe o celular reto".
   final String title;
@@ -83,27 +101,66 @@ const Map<CameraTipTrigger, CameraTip> defaultCameraTips = {
   CameraTipTrigger.tooDark: CameraTip(
     trigger: CameraTipTrigger.tooDark,
     title: 'Está escuro',
-    message: 'Procure um lugar com mais luz ou ligue o flash.',
+    message: 'Apoie o celular em uma superfície firme ao fotografar à noite.',
   ),
   CameraTipTrigger.faceDark: CameraTip(
     trigger: CameraTipTrigger.faceDark,
     title: 'Seu rosto está escuro',
-    message: 'Vire o rosto para a janela ou para a luz.',
+    message: 'Vire de frente para a luz para iluminar melhor seu rosto.',
   ),
   CameraTipTrigger.backlit: CameraTip(
     trigger: CameraTipTrigger.backlit,
     title: 'A luz está atrás',
-    message: 'Mude de lado para a luz bater de frente.',
+    message: 'Posicione a pessoa de frente para a luz.',
   ),
   CameraTipTrigger.shaky: CameraTip(
     trigger: CameraTipTrigger.shaky,
     title: 'Segure firme',
-    message: 'Use as duas mãos e respire antes de tirar.',
+    message: 'Segure o celular com as duas mãos para evitar fotos tremidas.',
   ),
   CameraTipTrigger.horizonTilted: CameraTip(
     trigger: CameraTipTrigger.horizonTilted,
     title: 'O horizonte está inclinado',
-    message: 'Gire o celular de leve até o mar ou o chão ficar reto.',
+    message: 'Mantenha a linha do horizonte reta.',
+  ),
+  CameraTipTrigger.selfieTooClose: CameraTip(
+    trigger: CameraTipTrigger.selfieTooClose,
+    title: 'Celular muito perto',
+    message: 'Afaste o celular do rosto para evitar distorções.',
+  ),
+  CameraTipTrigger.feetCut: CameraTip(
+    trigger: CameraTipTrigger.feetCut,
+    title: 'Pés cortados',
+    message: 'Não corte os pés da pessoa em uma foto de corpo inteiro.',
+    libraryId: 'people_01',
+  ),
+  CameraTipTrigger.visualClutter: CameraTip(
+    trigger: CameraTipTrigger.visualClutter,
+    title: 'Poluição visual',
+    message:
+        'Aproxime-se ou use o zoom para eliminar elementos desnecessários.',
+    libraryId: 'composition_03',
+  ),
+  CameraTipTrigger.zoomHigh: CameraTip(
+    trigger: CameraTipTrigger.zoomHigh,
+    title: 'Muito zoom',
+    message: 'Evite exagerar no zoom digital para não perder qualidade.',
+  ),
+  CameraTipTrigger.sceneGroup: CameraTip(
+    trigger: CameraTipTrigger.sceneGroup,
+    title: 'Foto em grupo',
+    message: 'Confira se todas as pessoas estão dentro do enquadramento.',
+  ),
+  CameraTipTrigger.sceneBuilding: CameraTip(
+    trigger: CameraTipTrigger.sceneBuilding,
+    title: 'Prédio ou monumento',
+    message: 'Afaste-se um pouco para fotografar o monumento inteiro.',
+  ),
+  CameraTipTrigger.manyAttempts: CameraTip(
+    trigger: CameraTipTrigger.manyAttempts,
+    title: 'Dica do fotógrafo',
+    message:
+        'Não se contente com a primeira foto. Experimente novas possibilidades.',
   ),
   CameraTipTrigger.eyesClosed: CameraTip(
     trigger: CameraTipTrigger.eyesClosed,
@@ -157,14 +214,28 @@ const Map<CameraTipTrigger, CameraTip> defaultCameraTips = {
   ),
 };
 
-/// Frase curta de parabéns quando a pessoa corrige o problema.
+/// Frase de parabéns (voz do Fabiano) quando a pessoa corrige o problema.
 String? resolvedMessage(CameraTipTrigger t) => switch (t) {
-      CameraTipTrigger.tilted => 'Isso! Celular reto',
-      CameraTipTrigger.horizonTilted => 'Isso! Horizonte reto',
-      CameraTipTrigger.tooDark => 'Boa! Luz melhor',
-      CameraTipTrigger.faceDark => 'Boa! Rosto iluminado',
-      CameraTipTrigger.backlit => 'Boa! Luz de frente',
-      CameraTipTrigger.eyesClosed => 'Olhos abertos!',
-      CameraTipTrigger.shaky => 'Isso! Bem firme',
+      CameraTipTrigger.tilted ||
+      CameraTipTrigger.horizonTilted =>
+        'Perfeito! Agora ficou retinho.',
+      CameraTipTrigger.tooDark ||
+      CameraTipTrigger.faceDark =>
+        'Muito bem! Agora a iluminação está ótima.',
+      CameraTipTrigger.backlit => 'Isso mesmo! Esse ângulo ficou muito melhor.',
+      CameraTipTrigger.selfieTooClose => 'Olha só como ficou mais bonito!',
+      CameraTipTrigger.feetCut => 'Excelente enquadramento!',
+      CameraTipTrigger.zoomHigh => 'Isso! Agora pode fotografar.',
+      CameraTipTrigger.eyesClosed ||
+      CameraTipTrigger.shaky =>
+        'Isso! Agora pode fotografar.',
+      _ => null,
+    };
+
+/// De vez em quando, no lugar do elogio específico, um incentivo geral.
+/// [count] é quantas correções a pessoa já fez nesta sessão (1, 2, 3…).
+String? encouragementFor(int count) => switch (count) {
+      3 => 'Viu como uma pequena mudança faz toda a diferença?',
+      6 || 12 || 20 => 'Parabéns! Você está fotografando cada vez melhor.',
       _ => null,
     };

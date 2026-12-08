@@ -14,6 +14,12 @@ class SceneSignals {
     this.scene,
     this.eyesClosed = false,
     this.horizonDegrees,
+    this.faces = 0,
+    this.faceArea,
+    this.zoom = 1,
+    this.recentShots = 0,
+    this.feetCut = false,
+    this.visualClutter = false,
   });
 
   /// Quanto o celular está fora do nível, em graus (0 = reto).
@@ -43,6 +49,24 @@ class SceneSignals {
 
   /// Inclinação do horizonte na imagem (Vision, iOS).
   final double? horizonDegrees;
+
+  /// Quantos rostos a IA encontrou.
+  final int faces;
+
+  /// Parte da imagem ocupada pelo maior rosto (0–1).
+  final double? faceArea;
+
+  /// Zoom atual (1 = normal).
+  final double zoom;
+
+  /// Fotos tiradas nos últimos minutos (para a dica de "tente outro ângulo").
+  final int recentShots;
+
+  /// Pessoa de corpo inteiro com os pés fora da foto.
+  final bool feetCut;
+
+  /// Poste, placa, semáforo… atrapalhando a foto.
+  final bool visualClutter;
 }
 
 /// Converte a gravidade do acelerômetro no desvio do nível, em graus.

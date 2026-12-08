@@ -23,7 +23,22 @@ class TipEngine {
     this.lessonDuration = const Duration(seconds: 7),
     this.lessonCooldown = const Duration(minutes: 10),
     this.horizonThresholdDegrees = 3,
+    this.selfieTooCloseArea = 0.24,
+    this.selfieOkArea = 0.19,
+    this.highZoom = 6,
+    this.manyShots = 4,
   });
+
+  /// Rosto ocupando mais que isso da imagem na selfie = celular perto demais
+  /// (o rosto fica distorcido). Volta ao normal abaixo de [selfieOkArea].
+  final double selfieTooCloseArea;
+  final double selfieOkArea;
+
+  /// Zoom a partir do qual a foto perde qualidade (zoom digital).
+  final double highZoom;
+
+  /// Fotos seguidas que disparam a sugestão criativa.
+  final int manyShots;
 
   final Duration lessonDuration;
   final Duration lessonCooldown;
@@ -174,6 +189,20 @@ class TipEngine {
 
     if (s.eyesClosed) result.add(CameraTipTrigger.eyesClosed);
 
+    // Selfie com o celular colado no rosto (distorce nariz e testa).
+    final area = s.faceArea;
+    if (s.isFrontCamera && s.faces == 1 && area != null) {
+      final wasClose = _current == CameraTipTrigger.selfieTooClose;
+      final limit = wasClose ? selfieOkArea : selfieTooCloseArea;
+      if (area > limit) result.add(CameraTipTrigger.selfieTooClose);
+    }
+
+    if (s.feetCut && !s.isFrontCamera) result.add(CameraTipTrigger.feetCut);
+
+    if (s.zoom >= highZoom) result.add(CameraTipTrigger.zoomHigh);
+
+    if (s.visualClutter) result.add(CameraTipTrigger.visualClutter);
+
     // Horizonte torto na imagem com o celular reto (ex.: mar inclinado).
     final horizon = s.horizonDegrees?.abs();
     final isOutdoor =
@@ -196,9 +225,13 @@ class TipEngine {
       SceneKind.flower => CameraTipTrigger.sceneFlower,
       SceneKind.portrait => CameraTipTrigger.scenePortrait,
       SceneKind.selfie => CameraTipTrigger.sceneSelfie,
+      SceneKind.building => CameraTipTrigger.sceneBuilding,
+      SceneKind.group => CameraTipTrigger.sceneGroup,
       null => null,
     };
     if (lesson != null) result.add(lesson);
+
+    if (s.recentShots >= manyShots) result.add(CameraTipTrigger.manyAttempts);
 
     return result;
   }

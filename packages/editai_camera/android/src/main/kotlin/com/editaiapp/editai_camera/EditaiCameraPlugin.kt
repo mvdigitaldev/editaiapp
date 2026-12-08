@@ -203,6 +203,15 @@ class EditaiCameraPlugin :
                 current.takePicture(
                     call.argument<Int>("deviceRotation") ?: 0,
                     (call.argument<Double>("clarity") ?: 0.0).toFloat(),
+                    PhotoGrade(
+                        call.argument<List<Double>>("colorMatrix")
+                            ?.takeIf { it.size == 20 }
+                            ?.map { it.toFloat() }
+                            ?.toFloatArray(),
+                        (call.argument<Double>("vignette") ?: 0.0).toFloat(),
+                        (call.argument<Double>("filmLook") ?: 0.0).toFloat(),
+                    ),
+                    (call.argument<Double>("cropAspect") ?: 0.0).toFloat(),
                 ) { info, code, message ->
                     main.post {
                         if (info != null) result.success(info) else result.error(code ?: "capture_failed", message, null)

@@ -66,7 +66,7 @@ class _ProcessingPageState extends ConsumerState<ProcessingPage>
     if (_editId == null || _editId!.isEmpty) {
       setState(() {
         _hasError = true;
-        _errorMessage = 'Não foi possÃ­vel localizar esta edição.';
+        _errorMessage = 'Não foi possível localizar esta edição.';
       });
       return;
     }
@@ -152,7 +152,7 @@ class _ProcessingPageState extends ConsumerState<ProcessingPage>
       setState(() {
         _hasError = true;
         _errorMessage =
-            'Não foi possÃ­vel concluir esta edição. Você pode acompanhar os detalhes no histÃ³rico.';
+            'Não foi possível concluir esta edição. Você pode acompanhar os detalhes no histórico.';
       });
     }
   }

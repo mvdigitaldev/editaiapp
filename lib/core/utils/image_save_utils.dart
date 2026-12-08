@@ -11,11 +11,13 @@ Future<bool> saveLocalImageToGallery(String path) async {
       return false;
     }
 
-    final bytes = await file.readAsBytes();
-    final fileName = 'editai_${DateTime.now().millisecondsSinceEpoch}.jpg';
+    final ext = path.contains('.') ? path.split('.').last.toLowerCase() : 'jpg';
+    final fileName = 'editai_${DateTime.now().millisecondsSinceEpoch}.$ext';
 
-    final result = await SaverGallery.saveImage(
-      Uint8List.fromList(bytes),
+    // Salva o arquivo como está. (`saveImage` decodifica e recomprime a
+    // foto: perde qualidade, os dados EXIF e o HDR.)
+    final result = await SaverGallery.saveFile(
+      filePath: path,
       fileName: fileName,
       skipIfExists: false,
     );

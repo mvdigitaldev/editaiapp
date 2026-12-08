@@ -129,4 +129,11 @@ IconData cameraTipIcon(CameraTipTrigger trigger) => switch (trigger) {
       CameraTipTrigger.sceneFlower => Icons.local_florist_rounded,
       CameraTipTrigger.scenePortrait => Icons.person_rounded,
       CameraTipTrigger.sceneSelfie => Icons.face_rounded,
+      CameraTipTrigger.selfieTooClose => Icons.zoom_out_map_rounded,
+      CameraTipTrigger.zoomHigh => Icons.zoom_in_rounded,
+      CameraTipTrigger.feetCut => Icons.accessibility_new_rounded,
+      CameraTipTrigger.visualClutter => Icons.cleaning_services_rounded,
+      CameraTipTrigger.sceneGroup => Icons.groups_rounded,
+      CameraTipTrigger.sceneBuilding => Icons.account_balance_rounded,
+      CameraTipTrigger.manyAttempts => Icons.lightbulb_rounded,
     };

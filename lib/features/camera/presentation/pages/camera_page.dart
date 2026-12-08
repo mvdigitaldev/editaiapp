@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:io';
 
+import 'package:audioplayers/audioplayers.dart';
 import 'package:beauty_mediapipe/beauty_mediapipe.dart';
 import 'package:editai_camera/editai_camera.dart';
 import 'package:flutter/material.dart';
@@ -19,6 +20,8 @@ import '../../domain/camera_beauty.dart';
 import '../../domain/camera_filters.dart';
 import '../../domain/camera_modes.dart';
 import '../../domain/camera_tip.dart';
+import '../../domain/fabiano_voice.dart';
+import '../../domain/photo_tip_library.dart';
 import '../../domain/scene_kind.dart';
 import '../../domain/scene_signals.dart';
 import '../../domain/tip_engine.dart';
@@ -54,6 +57,10 @@ enum _CameraStatus { loading, ready, noCamera, denied, error }
 
 class _CameraPageState extends ConsumerState<CameraPage>
     with WidgetsBindingObserver {
+  /// Formato único das fotos: 9:16 (tamanho dos Stories), como o Fabiano
+  /// ensina. Deitado vira 16:9.
+  static const double _photoAspect = 9 / 16;
+
   EditaiCameraPreview? _preview;
   _CameraStatus _status = _CameraStatus.loading;
   bool _front = false;
@@ -75,6 +82,20 @@ class _CameraPageState extends ConsumerState<CameraPage>
 
   bool _capturing = false;
 
+  /// Tela branca que serve de flash na câmera da frente (Flash retrô).
+  bool _screenFlash = false;
+
+  /// Filtro com LUT sendo aplicado depois da foto (mais demorado).
+  bool _applyingFilter = false;
+
+  /// Filtro "Flash retrô" escolhido: o flash fica sempre ligado.
+  bool get _retro =>
+      _filterIndex < _filters.length &&
+      filterForcesFlash(_filters[_filterIndex]);
+
+  /// Flash que vale agora (o retrô força ligado sem mudar a escolha da pessoa).
+  EditaiFlashMode get _activeFlash => _retro ? EditaiFlashMode.on : _flash;
+
   // Sensores e análise.
   final _tipEngine = TipEngine();
   StreamSubscription<AccelerometerEvent>? _accelSub;
@@ -88,9 +109,19 @@ class _CameraPageState extends ConsumerState<CameraPage>
   EditaiFrameStats? _luma;
   Timer? _tickTimer;
   CameraTipTrigger? _shownTip;
+
+  /// Texto da dica na tela (as aulas por cena vêm da biblioteca do Fabiano,
+  /// em rodízio, então o texto é escolhido quando ela aparece).
+  CameraTip? _shownCard;
+  final _lessons = LessonRotation();
+  int _fixedCount = 0;
+  final List<DateTime> _shots = [];
   bool _wasLevel = false;
 
   final _tts = FlutterTts();
+
+  /// Voz do Fabiano (áudios gravados). Sem áudio para o texto, usa [_tts].
+  final _player = AudioPlayer();
 
   // Histórico de dicas, elogio quando acerta e modo diagnóstico.
   final _tipLog = TipLog();
@@ -153,6 +184,7 @@ class _CameraPageState extends ConsumerState<CameraPage>
     _statsSub?.cancel();
     _sceneSub?.cancel();
     _tts.stop();
+    _player.dispose();
     EditaiCamera.close();
     SystemChrome.setPreferredOrientations(const [
       DeviceOrientation.portraitUp,
@@ -197,12 +229,46 @@ class _CameraPageState extends ConsumerState<CameraPage>
       await _tts.setSpeechRate(0.5);
       await _tts.setVolume(1);
     } catch (_) {}
+    try {
+      await _player.setReleaseMode(ReleaseMode.stop);
+      await _player.setAudioContext(
+        AudioContext(
+          iOS: AudioContextIOS(
+            category: AVAudioSessionCategory.playback,
+            options: const {
+              AVAudioSessionOptions.mixWithOthers,
+              AVAudioSessionOptions.duckOthers,
+            },
+          ),
+          android: const AudioContextAndroid(
+            contentType: AndroidContentType.speech,
+            usageType: AndroidUsageType.assistanceSonification,
+            audioFocus: AndroidAudioFocus.gainTransientMayDuck,
+          ),
+        ),
+      );
+    } catch (_) {}
   }
 
-  void _speak(CameraTip tip) {
+  /// Para o que estiver sendo falado (gravação ou voz do celular).
+  void _stopVoice() {
     _tts.stop();
-    _tts.speak('${tip.title}. ${tip.message}');
+    _player.stop();
   }
+
+  /// Toca o áudio gravado; sem ele, fala [fallback] com a voz do celular.
+  void _say(String? asset, String? fallback) {
+    _stopVoice();
+    if (asset != null) {
+      _player.play(AssetSource(asset)).catchError((_) {
+        if (fallback != null) _tts.speak(fallback);
+      });
+    } else if (fallback != null) {
+      _tts.speak(fallback);
+    }
+  }
+
+  void _speak(CameraTip tip) => _say(fabianoTipAsset(tip), spokenTipText(tip));
 
   // ----------------------------------------------------------- câmera
 
@@ -235,7 +301,7 @@ class _CameraPageState extends ConsumerState<CameraPage>
         maxResolution: prefs.maxResolution,
         faceModelPath: _faceModelPath,
       );
-      await EditaiCamera.setFlash(_flash);
+      await EditaiCamera.setFlash(_activeFlash);
       await _sendBeauty(prefs);
       try {
         await EditaiCamera.setPortrait(prefs.portrait);
@@ -325,6 +391,17 @@ class _CameraPageState extends ConsumerState<CameraPage>
           scene: sceneKind,
           eyesClosed: scene?.eyesClosed ?? false,
           horizonDegrees: scene?.horizonDegrees,
+          faces: scene?.faces ?? 0,
+          faceArea: scene?.faceArea,
+          zoom: _zoom,
+          recentShots: _recentShots(),
+          feetCut: scene?.feetCut ?? false,
+          visualClutter: scene != null &&
+              hasVisualClutter(
+                labels: scene.labels,
+                isFrontCamera: _front,
+                scene: sceneKind,
+              ),
         ),
         DateTime.now(),
       );
@@ -341,23 +418,50 @@ class _CameraPageState extends ConsumerState<CameraPage>
           _tipLog.seen(previous);
         }
       }
+      _shownCard = null;
       if (next != null) {
-        _tipLog.shown(next, DateTime.now());
+        final card = _cardFor(next);
+        _shownCard = card;
+        _tipLog.shown(next, DateTime.now(), card: card);
         _newTips++;
-        if (prefs.voiceEnabled) _speak(_tipFor(next));
+        if (prefs.voiceEnabled) _speak(card);
       }
     }
     _lastSceneKind = sceneKind;
     setState(() => _shownTip = next);
   }
 
+  /// Texto do cartão: aula por cena = próxima dica da biblioteca do Fabiano;
+  /// problema = texto do Supabase (ou o padrão).
+  CameraTip _cardFor(CameraTipTrigger t) {
+    if (t.isLesson) {
+      final lesson = _lessons.next(t);
+      if (lesson != null) return lessonCard(t, lesson);
+    }
+    return _tipFor(t);
+  }
+
+  /// Fotos tiradas nos últimos 2 minutos.
+  int _recentShots() {
+    final limit = DateTime.now().subtract(const Duration(minutes: 2));
+    _shots.removeWhere((d) => d.isBefore(limit));
+    return _shots.length;
+  }
+
   SceneKind? _lastSceneKind;
 
   /// "✓ Isso! Celular reto" por um instante quando a pessoa acerta.
   void _showPraise(CameraTipTrigger t) {
-    final text = resolvedMessage(t);
-    if (text == null) return;
+    final specific = resolvedMessage(t);
+    if (specific == null) return;
+    _fixedCount++;
+    final text = encouragementFor(_fixedCount) ?? specific;
     HapticFeedback.lightImpact();
+    // Só com a voz do Fabiano: a voz do celular falando elogio fica estranha.
+    final asset = fabianoPraiseAsset(text);
+    if (asset != null && ref.read(cameraPreferencesProvider).voiceEnabled) {
+      _say(asset, null);
+    }
     _praise = text;
     _praiseTimer?.cancel();
     _praiseTimer = Timer(const Duration(milliseconds: 1600), () {
@@ -387,8 +491,17 @@ class _CameraPageState extends ConsumerState<CameraPage>
 
   void _onTapPreview(TapUpDetails d, BoxConstraints box) {
     if (_preview == null) return;
-    final x = (d.localPosition.dx / box.maxWidth).clamp(0.0, 1.0);
-    final y = (d.localPosition.dy / box.maxHeight).clamp(0.0, 1.0);
+    // O preview aparece recortado (9:16) no meio do quadro da câmera:
+    // converte o toque para a posição no quadro inteiro.
+    var x = (d.localPosition.dx / box.maxWidth).clamp(0.0, 1.0);
+    var y = (d.localPosition.dy / box.maxHeight).clamp(0.0, 1.0);
+    final frameAr = _preview!.aspectRatio;
+    final boxAr = box.maxWidth / box.maxHeight;
+    if (frameAr > boxAr) {
+      x = 0.5 + (x - 0.5) * (boxAr / frameAr);
+    } else if (frameAr < boxAr) {
+      y = 0.5 + (y - 0.5) * (frameAr / boxAr);
+    }
     setState(() => _focusPoint = d.localPosition);
     _focusTimer?.cancel();
     _focusTimer = Timer(const Duration(milliseconds: 1200), () {
@@ -400,8 +513,23 @@ class _CameraPageState extends ConsumerState<CameraPage>
   void _selectFilter(int index, List<FilterPreset> filters) {
     if (index < 0 || index >= filters.length || index == _filterIndex) return;
     HapticFeedback.selectionClick();
+    final wasRetro = filterForcesFlash(filters[_filterIndex]);
+    final isRetro = filterForcesFlash(filters[index]);
     setState(() => _filterIndex = index);
-    _showToast(filters[index].name);
+    if (isRetro) {
+      final hasFlash = _preview?.hasFlash ?? false;
+      _showToast(
+        hasFlash
+            ? 'Flash retrô\nO flash vai disparar'
+            : 'Flash retrô\nA tela acende como flash',
+        ms: 1600,
+      );
+    } else {
+      _showToast(filters[index].name);
+    }
+    if (wasRetro != isRetro) {
+      EditaiCamera.setFlash(_activeFlash).catchError((_) {});
+    }
   }
 
   void _showToast(String text, {int ms = 900}) {
@@ -424,15 +552,18 @@ class _CameraPageState extends ConsumerState<CameraPage>
     } catch (_) {}
   }
 
-  /// Botão "Beleza": sem retoque → pele lisa → pele + maquiagem.
-  void _cycleBeauty() {
+  /// Botão "Beleza" (pele lisa) ou "Maquiagem": cada um liga e desliga o seu.
+  void _toggleBeauty({required bool makeup}) {
     HapticFeedback.selectionClick();
     final notifier = ref.read(cameraPreferencesProvider.notifier);
-    final next = notifier.cycleBeauty();
+    final next = makeup ? notifier.toggleMakeup() : notifier.toggleSkin();
     _sendBeauty(ref.read(cameraPreferencesProvider));
+    final turnedOn = makeup ? next.hasMakeup : next.hasSkin;
+    final name = makeup ? 'Maquiagem' : 'Pele lisa';
     final live = _preview?.liveBeauty ?? false;
+    final text = turnedOn ? '$name ligada' : '$name desligada';
     _showToast(
-      next.isOn && !live ? '${next.label}\n(aparece na foto)' : next.label,
+      turnedOn && !live ? '$text\n(aparece na foto)' : text,
       ms: 1400,
     );
     if (next.isOn) {
@@ -500,10 +631,7 @@ class _CameraPageState extends ConsumerState<CameraPage>
     HapticFeedback.selectionClick();
     SystemSound.play(SystemSoundType.click);
     final prefs = ref.read(cameraPreferencesProvider);
-    if (prefs.voiceEnabled && n <= 5) {
-      _tts.stop();
-      _tts.speak('$n');
-    }
+    if (prefs.voiceEnabled && n <= 5) _say(fabianoCountAsset(n), '$n');
   }
 
   void _cancelCountdown() {
@@ -580,6 +708,10 @@ class _CameraPageState extends ConsumerState<CameraPage>
   }
 
   Future<void> _toggleFlash() async {
+    if (_retro) {
+      _showToast('No Flash retrô o flash\nfica sempre ligado', ms: 1600);
+      return;
+    }
     final next = switch (_flash) {
       EditaiFlashMode.off => EditaiFlashMode.auto,
       EditaiFlashMode.auto => EditaiFlashMode.on,
@@ -623,25 +755,49 @@ class _CameraPageState extends ConsumerState<CameraPage>
     final prefs = ref.read(cameraPreferencesProvider);
     final photoTips = _tipLog.sinceLastPhoto;
     _tipLog.markPhoto(DateTime.now());
+    _shots.add(DateTime.now());
     setState(() => _capturing = true);
     HapticFeedback.mediumImpact();
 
     String? outputPath;
     EditaiAesthetics? aesthetics;
     try {
-      final photo = await EditaiCamera.takePicture(
-        deviceRotation: _deviceRotation(),
-        clarity: prefs.sharpEnabled ? 0.6 : 0,
-      );
+      // Sem flash de verdade (câmera da frente), a tela branca faz o papel.
+      final screenFlash = _retro && !(_preview?.hasFlash ?? false);
+      if (screenFlash) {
+        setState(() => _screenFlash = true);
+        await Future<void>.delayed(const Duration(milliseconds: 280));
+      }
+      // Cor e vinheta vão para o nativo (rápido e igual ao preview). Só
+      // filtros com LUT ainda passam pelo motor de filtros do editor.
+      final filter = filters.isEmpty ? null : filters[_filterIndex];
+      final tune = filter?.tune ?? const FilterTuneParams();
+      final nativeColor = filter != null && !filter.hasLut && !tune.isEmpty;
+      final EditaiPhoto photo;
+      try {
+        photo = await EditaiCamera.takePicture(
+          deviceRotation: _deviceRotation(),
+          clarity: prefs.sharpEnabled ? 0.6 : 0,
+          colorMatrix: nativeColor ? filterTuneToMergedColorMatrix(tune) : null,
+          vignette: tune.vignette,
+          cropAspect: _photoAspect,
+          filmLook: filterFilmLook(filter),
+        );
+      } finally {
+        if (screenFlash && mounted) setState(() => _screenFlash = false);
+      }
       outputPath = photo.path;
       aesthetics = photo.aesthetics;
 
-      final filter = filters.isEmpty ? null : filters[_filterIndex];
-      if (filter != null && filter.hasAdvancedGrade) {
+      if (filter != null && filter.hasLut) {
+        if (mounted) setState(() => _applyingFilter = true);
         final FilterGradeEngine engine = ref.read(filterGradeEngineProvider);
-        final bytes = await engine.applyPresetToJpeg(
+        final bytes = await engine.applyToJpeg(
           jpegBytes: await File(photo.path).readAsBytes(),
-          preset: filter,
+          lutAssetPath: filter.lutAssetPath,
+          lutIntensity: filter.lutIntensity,
+          // A vinheta já foi aplicada no nativo.
+          tune: tune.copyWith(vignette: 0),
           quality: 95,
         );
         await File(photo.path).writeAsBytes(bytes, flush: true);
@@ -656,7 +812,12 @@ class _CameraPageState extends ConsumerState<CameraPage>
         );
       }
     } finally {
-      if (mounted) setState(() => _capturing = false);
+      if (mounted) {
+        setState(() {
+          _capturing = false;
+          _applyingFilter = false;
+        });
+      }
     }
 
     if (!mounted || outputPath == null) return;
@@ -685,15 +846,18 @@ class _CameraPageState extends ConsumerState<CameraPage>
 
   @override
   Widget build(BuildContext context) {
-    final filters = ref.watch(cameraFiltersProvider).valueOrNull ??
-        buildCameraFilterList(const []);
+    final prefs = ref.watch(cameraPreferencesProvider);
+    final filters = orderCameraFilters(
+      ref.watch(cameraFiltersProvider).valueOrNull ??
+          buildCameraFilterList(const []),
+      prefs.favoriteFilters,
+    );
     if (_filterIndex >= filters.length) _filterIndex = 0;
     _filters = filters;
-    final prefs = ref.watch(cameraPreferencesProvider);
     // Carrega os textos do Supabase cedo.
     ref.watch(cameraTipsProvider);
 
-    return AnnotatedRegion<SystemUiOverlayStyle>(
+    final page = AnnotatedRegion<SystemUiOverlayStyle>(
       value: SystemUiOverlayStyle.light,
       child: Scaffold(
         backgroundColor: Colors.black,
@@ -701,7 +865,7 @@ class _CameraPageState extends ConsumerState<CameraPage>
           child: Column(
             children: [
               _TopBar(
-                flash: _flash,
+                flash: _activeFlash,
                 showFlash: _preview?.hasFlash ?? false,
                 prefs: prefs,
                 megapixels: _preview?.photoMegapixels,
@@ -714,36 +878,49 @@ class _CameraPageState extends ConsumerState<CameraPage>
               ),
               Expanded(child: _buildPreviewArea(filters, prefs)),
               const SizedBox(height: 8),
-              _ModeRow(
-                prefs: prefs,
-                listening: prefs.voiceShutter && _voice.isListening,
-                onTimer: _cycleTimer,
-                onVoice: _toggleVoiceShutter,
-                onPortrait: _togglePortrait,
-              ),
-              const SizedBox(height: 6),
               CameraFilterCarousel(
                 filters: filters,
                 selectedIndex: _filterIndex,
+                favoriteIds: prefs.favoriteFilters.toSet(),
                 onSelected: (i) => _selectFilter(i, filters),
+                onLongPress: (i) => _toggleFavorite(i, filters),
               ),
-              const SizedBox(height: 8),
-              _BottomControls(
-                capturing: _capturing,
-                enabled: _status == _CameraStatus.ready,
-                canSwitch: _hasFront,
-                sharpEnabled: prefs.sharpEnabled,
-                onSharp:
-                    ref.read(cameraPreferencesProvider.notifier).toggleSharp,
-                counting: _countdown != null,
-                onShutter: _onShutterPressed,
-                onSwitch: _switchCamera,
-              ),
-              const SizedBox(height: 12),
+              const SizedBox(height: 6),
             ],
           ),
         ),
       ),
+    );
+    if (!_screenFlash) return page;
+    return Stack(
+      children: [
+        page,
+        const Positioned.fill(child: ColoredBox(color: Colors.white)),
+      ],
+    );
+  }
+
+  /// Segurar no filtro: favorita (vai para o começo da fila) ou desfavorita.
+  void _toggleFavorite(int index, List<FilterPreset> filters) {
+    if (index < 0 || index >= filters.length) return;
+    final filter = filters[index];
+    if (filter.id == cameraOriginalFilterId) return;
+    HapticFeedback.mediumImpact();
+    final selectedId = filters[_filterIndex].id;
+    final added = ref
+        .read(cameraPreferencesProvider.notifier)
+        .toggleFavoriteFilter(filter.id);
+    final reordered = orderCameraFilters(
+      filters,
+      ref.read(cameraPreferencesProvider).favoriteFilters,
+    );
+    final i = reordered.indexWhere((f) => f.id == selectedId);
+    setState(() => _filterIndex = i < 0 ? 0 : i);
+    _showToast(
+      added
+          ? '♥ ${filter.name}\nnos favoritos'
+          : '${filter.name}\nsaiu dos favoritos',
+      ms: 1400,
     );
   }
 
@@ -785,13 +962,14 @@ class _CameraPageState extends ConsumerState<CameraPage>
     final filter = filters.isEmpty ? null : filters[_filterIndex];
     final tilt = _tilt;
     final isLevel = tilt != null && tilt.abs() <= _tipEngine.tiltOkDegrees;
-    final tip = _shownTip == null ? null : _tipFor(_shownTip!);
+    final tip = _shownTip == null ? null : (_shownCard ?? _tipFor(_shownTip!));
 
-    return Center(
+    return Align(
+      alignment: Alignment.topCenter,
       child: AspectRatio(
-        aspectRatio: preview.aspectRatio,
+        aspectRatio: _photoAspect,
         child: ClipRRect(
-          borderRadius: BorderRadius.circular(18),
+          borderRadius: BorderRadius.circular(14),
           child: LayoutBuilder(
             builder: (context, box) {
               return GestureDetector(
@@ -811,8 +989,10 @@ class _CameraPageState extends ConsumerState<CameraPage>
                           filter?.tune ?? const FilterTuneParams(),
                         ),
                       ),
-                      child: EditaiCameraView(preview: preview),
+                      child: _CoverPreview(preview: preview),
                     ),
+                    if ((filter?.tune.vignette ?? 0) > 0)
+                      _VignetteOverlay(strength: filter!.tune.vignette),
                     if (prefs.gridEnabled) const ThirdsGrid(),
                     LevelIndicator(
                       tiltDegrees: tilt,
@@ -849,19 +1029,39 @@ class _CameraPageState extends ConsumerState<CameraPage>
                         child: tip == null
                             ? const SizedBox.shrink()
                             : CameraTipCard(
-                                key: ValueKey(tip.trigger),
+                                key: ValueKey(
+                                    '${tip.trigger.key}:${tip.libraryId}'),
                                 tip: tip,
                                 onClose: () {
                                   _tipLog.closed(tip.trigger);
                                   _tipEngine.dismiss(DateTime.now());
-                                  _tts.stop();
-                                  setState(() => _shownTip = null);
+                                  _stopVoice();
+                                  setState(() {
+                                    _shownTip = null;
+                                    _shownCard = null;
+                                  });
                                 },
                               ),
                       ),
                     ),
                     Positioned(
-                      bottom: 14,
+                      right: 8,
+                      top: 0,
+                      bottom: 0,
+                      child: Center(
+                        child: _ToolRail(
+                          prefs: prefs,
+                          listening: prefs.voiceShutter && _voice.isListening,
+                          onTimer: _cycleTimer,
+                          onVoice: _toggleVoiceShutter,
+                          onPortrait: _togglePortrait,
+                          onBeauty: () => _toggleBeauty(makeup: false),
+                          onMakeup: () => _toggleBeauty(makeup: true),
+                        ),
+                      ),
+                    ),
+                    Positioned(
+                      bottom: 112,
                       left: 0,
                       right: 0,
                       child: Center(
@@ -881,7 +1081,7 @@ class _CameraPageState extends ConsumerState<CameraPage>
                       Positioned(
                         left: 10,
                         right: 10,
-                        bottom: 84,
+                        bottom: 168,
                         child: _BeautyPanel(
                           prefs: prefs,
                           onIntensity: (v) => _onIntensity(v),
@@ -890,11 +1090,20 @@ class _CameraPageState extends ConsumerState<CameraPage>
                         ),
                       ),
                     Positioned(
-                      right: 10,
-                      bottom: 8,
-                      child: _BeautyButton(
-                        beauty: prefs.beauty,
-                        onTap: _cycleBeauty,
+                      left: 0,
+                      right: 0,
+                      bottom: 16,
+                      child: _BottomControls(
+                        capturing: _capturing,
+                        enabled: _status == _CameraStatus.ready,
+                        canSwitch: _hasFront,
+                        sharpEnabled: prefs.sharpEnabled,
+                        onSharp: ref
+                            .read(cameraPreferencesProvider.notifier)
+                            .toggleSharp,
+                        counting: _countdown != null,
+                        onShutter: _onShutterPressed,
+                        onSwitch: _switchCamera,
                       ),
                     ),
                     if (_praise != null && tip == null)
@@ -928,7 +1137,7 @@ class _CameraPageState extends ConsumerState<CameraPage>
                     if (_debug)
                       Positioned(
                         left: 8,
-                        bottom: 70,
+                        bottom: 200,
                         child: _DebugPanel(
                           scene: _scene,
                           kind: _lastSceneKind,
@@ -961,8 +1170,8 @@ class _CameraPageState extends ConsumerState<CameraPage>
                         color: Colors.black.withValues(alpha: 0.35),
                         alignment: Alignment.center,
                         child: Text(
-                          prefs.sharpEnabled
-                              ? 'Deixando a foto nítida…'
+                          _applyingFilter
+                              ? 'Aplicando o filtro…'
                               : 'Salvando a foto…',
                           style: BrandVisual.text(
                             size: 18,
@@ -1179,7 +1388,7 @@ class _BottomControls extends StatelessWidget {
                     height: 52,
                     decoration: BoxDecoration(
                       shape: BoxShape.circle,
-                      color: Colors.white.withValues(alpha: 0.12),
+                      color: Colors.black.withValues(alpha: 0.38),
                       border: Border.all(color: sharpColor, width: 2),
                     ),
                     child: Icon(
@@ -1194,8 +1403,12 @@ class _BottomControls extends StatelessWidget {
                       'Nítido',
                       style: BrandVisual.text(
                         size: 13,
-                        weight: FontWeight.w700,
+                        weight: FontWeight.w800,
                         color: sharpColor,
+                      ).copyWith(
+                        shadows: const [
+                          Shadow(color: Colors.black, blurRadius: 6),
+                        ],
                       ),
                     ),
                   ),
@@ -1211,9 +1424,9 @@ class _BottomControls extends StatelessWidget {
             onTap: enabled && !capturing ? onShutter : null,
             child: AnimatedContainer(
               duration: const Duration(milliseconds: 120),
-              width: 86,
-              height: 86,
-              padding: const EdgeInsets.all(6),
+              width: 80,
+              height: 80,
+              padding: const EdgeInsets.all(5),
               decoration: BoxDecoration(
                 shape: BoxShape.circle,
                 border: Border.all(color: Colors.white, width: 5),
@@ -1254,7 +1467,7 @@ class _BottomControls extends StatelessWidget {
                     tooltip: 'Virar câmera',
                     onPressed: enabled ? onSwitch : null,
                     style: IconButton.styleFrom(
-                      backgroundColor: Colors.white.withValues(alpha: 0.16),
+                      backgroundColor: Colors.black.withValues(alpha: 0.38),
                       minimumSize: const Size(56, 56),
                     ),
                     iconSize: 30,
@@ -1271,14 +1484,17 @@ class _BottomControls extends StatelessWidget {
   }
 }
 
-/// Linha de modos: temporizador, foto por voz e retrato.
-class _ModeRow extends StatelessWidget {
-  const _ModeRow({
+/// Ferramentas na lateral direita, por cima da imagem: temporizador, foto
+/// por voz, retrato e beleza.
+class _ToolRail extends StatelessWidget {
+  const _ToolRail({
     required this.prefs,
     required this.listening,
     required this.onTimer,
     required this.onVoice,
     required this.onPortrait,
+    required this.onBeauty,
+    required this.onMakeup,
   });
 
   final CameraPreferences prefs;
@@ -1286,56 +1502,74 @@ class _ModeRow extends StatelessWidget {
   final VoidCallback onTimer;
   final VoidCallback onVoice;
   final VoidCallback onPortrait;
+  final VoidCallback onBeauty;
+  final VoidCallback onMakeup;
 
   @override
   Widget build(BuildContext context) {
     final timer = prefs.timer;
-    return Padding(
-      padding: const EdgeInsets.symmetric(horizontal: 10),
-      child: Row(
+    final beauty = prefs.beauty;
+    return Container(
+      padding: const EdgeInsets.symmetric(vertical: 6, horizontal: 2),
+      decoration: BoxDecoration(
+        color: Colors.black.withValues(alpha: 0.38),
+        borderRadius: BorderRadius.circular(30),
+      ),
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
         children: [
-          Expanded(
-            child: _ModePill(
-              icon: switch (timer) {
-                CameraTimer.off => Icons.timer_outlined,
-                CameraTimer.three => Icons.timer_3_rounded,
-                CameraTimer.ten => Icons.timer_10_rounded,
-              },
-              label:
-                  timer == CameraTimer.off ? 'Tempo' : '${timer.seconds} seg',
-              on: timer != CameraTimer.off,
-              semantics: timer == CameraTimer.off
-                  ? 'Temporizador desligado. Toque para 3 segundos.'
-                  : 'Temporizador de ${timer.label}. Toque para mudar.',
-              onTap: onTimer,
-            ),
+          _RailButton(
+            icon: switch (timer) {
+              CameraTimer.off => Icons.timer_outlined,
+              CameraTimer.three => Icons.timer_3_rounded,
+              CameraTimer.ten => Icons.timer_10_rounded,
+            },
+            label: timer == CameraTimer.off ? 'Tempo' : '${timer.seconds}s',
+            on: timer != CameraTimer.off,
+            semantics: timer == CameraTimer.off
+                ? 'Temporizador desligado. Toque para 3 segundos.'
+                : 'Temporizador de ${timer.label}. Toque para mudar.',
+            onTap: onTimer,
           ),
-          const SizedBox(width: 8),
-          Expanded(
-            child: _ModePill(
-              icon: prefs.voiceShutter
-                  ? Icons.mic_rounded
-                  : Icons.mic_none_rounded,
-              label: prefs.voiceShutter ? 'Diga "xis"' : 'Voz',
-              on: prefs.voiceShutter,
-              pulse: listening,
-              semantics: prefs.voiceShutter
-                  ? 'Foto por voz ligada: diga xis. Toque para desligar.'
-                  : 'Foto por voz desligada. Toque para ligar.',
-              onTap: onVoice,
-            ),
+          _RailButton(
+            icon:
+                prefs.voiceShutter ? Icons.mic_rounded : Icons.mic_none_rounded,
+            label: prefs.voiceShutter ? '"Xis"' : 'Voz',
+            on: prefs.voiceShutter,
+            pulse: listening,
+            semantics: prefs.voiceShutter
+                ? 'Foto por voz ligada: diga xis. Toque para desligar.'
+                : 'Foto por voz desligada. Toque para ligar.',
+            onTap: onVoice,
           ),
-          const SizedBox(width: 8),
-          Expanded(
-            child: _ModePill(
-              icon: Icons.portrait_rounded,
-              label: 'Retrato',
-              on: prefs.portrait,
-              semantics: prefs.portrait
-                  ? 'Modo retrato ligado: fundo desfocado. Toque para desligar.'
-                  : 'Modo retrato desligado. Toque para ligar.',
-              onTap: onPortrait,
-            ),
+          _RailButton(
+            icon: Icons.portrait_rounded,
+            label: 'Retrato',
+            on: prefs.portrait,
+            semantics: prefs.portrait
+                ? 'Modo retrato ligado: fundo desfocado. Toque para desligar.'
+                : 'Modo retrato desligado. Toque para ligar.',
+            onTap: onPortrait,
+          ),
+          _RailButton(
+            icon: Icons.face_retouching_natural_rounded,
+            label: 'Beleza',
+            on: beauty.hasSkin,
+            onColor: const Color(0xFFFF8FB1),
+            semantics: beauty.hasSkin
+                ? 'Pele lisa ligada. Toque para desligar.'
+                : 'Pele lisa desligada. Toque para ligar.',
+            onTap: onBeauty,
+          ),
+          _RailButton(
+            icon: Icons.brush_rounded,
+            label: 'Maquiagem',
+            on: beauty.hasMakeup,
+            onColor: const Color(0xFFFF8FB1),
+            semantics: beauty.hasMakeup
+                ? 'Maquiagem ligada. Toque para desligar.'
+                : 'Maquiagem desligada. Toque para ligar.',
+            onTap: onMakeup,
           ),
         ],
       ),
@@ -1343,77 +1577,111 @@ class _ModeRow extends StatelessWidget {
   }
 }
 
-class _ModePill extends StatelessWidget {
-  const _ModePill({
+class _RailButton extends StatelessWidget {
+  const _RailButton({
     required this.icon,
     required this.label,
     required this.on,
     required this.semantics,
     required this.onTap,
     this.pulse = false,
+    this.onColor = const Color(0xFFFFC83D),
   });
 
   final IconData icon;
   final String label;
   final bool on;
   final bool pulse;
+  final Color onColor;
   final String semantics;
   final VoidCallback onTap;
 
   @override
   Widget build(BuildContext context) {
-    final color = on ? const Color(0xFFFFC83D) : Colors.white;
+    final color = on ? onColor : Colors.white;
     return Semantics(
       button: true,
       toggled: on,
       label: semantics,
       child: ExcludeSemantics(
-        child: Material(
-          color: on
-              ? const Color(0xFFFFC83D).withValues(alpha: 0.16)
-              : Colors.white.withValues(alpha: 0.10),
-          shape: StadiumBorder(
-            side: BorderSide(color: on ? color : Colors.white24, width: 1.5),
-          ),
-          child: InkWell(
-            customBorder: const StadiumBorder(),
-            onTap: onTap,
-            child: SizedBox(
-              height: 48,
-              child: Row(
-                mainAxisAlignment: MainAxisAlignment.center,
-                children: [
-                  Icon(icon, color: color, size: 24),
-                  if (pulse) ...[
-                    const SizedBox(width: 2),
-                    Container(
-                      width: 8,
-                      height: 8,
-                      decoration: const BoxDecoration(
-                        color: Color(0xFFEF4444),
-                        shape: BoxShape.circle,
+        child: InkWell(
+          customBorder: const StadiumBorder(),
+          onTap: onTap,
+          child: SizedBox(
+            width: 56,
+            height: 58,
+            child: Column(
+              mainAxisAlignment: MainAxisAlignment.center,
+              children: [
+                Stack(
+                  clipBehavior: Clip.none,
+                  children: [
+                    Icon(icon, color: color, size: 26),
+                    if (pulse)
+                      Positioned(
+                        right: -3,
+                        top: -2,
+                        child: Container(
+                          width: 8,
+                          height: 8,
+                          decoration: const BoxDecoration(
+                            color: Color(0xFFEF4444),
+                            shape: BoxShape.circle,
+                          ),
+                        ),
                       ),
-                    ),
                   ],
-                  const SizedBox(width: 6),
-                  Flexible(
-                    child: Text(
-                      label,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: BrandVisual.text(
-                        size: 15,
-                        weight: FontWeight.w800,
-                        color: color,
-                      ),
+                ),
+                const SizedBox(height: 2),
+                FittedBox(
+                  fit: BoxFit.scaleDown,
+                  child: Text(
+                    label,
+                    maxLines: 1,
+                    style: BrandVisual.text(
+                      size: 11,
+                      weight: FontWeight.w800,
+                      color: color,
                     ),
                   ),
-                ],
-              ),
+                ),
+              ],
             ),
           ),
         ),
       ),
+    );
+  }
+}
+
+/// Preview da câmera preenchendo a caixa 9:16 (corta as sobras do quadro,
+/// igual ao recorte da foto).
+class _CoverPreview extends StatelessWidget {
+  const _CoverPreview({required this.preview});
+
+  final EditaiCameraPreview preview;
+
+  @override
+  Widget build(BuildContext context) {
+    return LayoutBuilder(
+      builder: (context, box) {
+        final ar = preview.aspectRatio;
+        var w = box.maxWidth;
+        var h = w / ar;
+        if (h < box.maxHeight) {
+          h = box.maxHeight;
+          w = h * ar;
+        }
+        return ClipRect(
+          child: OverflowBox(
+            minWidth: w,
+            maxWidth: w,
+            minHeight: h,
+            maxHeight: h,
+            child: EditaiCameraView(preview: preview),
+          ),
+        );
+      },
     );
   }
 }
@@ -1507,61 +1775,6 @@ class _BeautyPanel extends StatelessWidget {
               ],
             ),
         ],
-      ),
-    );
-  }
-}
-
-/// Botão "Beleza" no canto do preview (pele lisa / maquiagem).
-class _BeautyButton extends StatelessWidget {
-  const _BeautyButton({required this.beauty, required this.onTap});
-
-  final CameraBeauty beauty;
-  final VoidCallback onTap;
-
-  @override
-  Widget build(BuildContext context) {
-    final on = beauty.isOn;
-    final color = on ? const Color(0xFFFF8FB1) : Colors.white;
-    return Semantics(
-      button: true,
-      label: 'Beleza: ${beauty.label}. Toque para mudar.',
-      child: GestureDetector(
-        onTap: onTap,
-        child: ExcludeSemantics(
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              Container(
-                width: 52,
-                height: 52,
-                decoration: BoxDecoration(
-                  shape: BoxShape.circle,
-                  color: Colors.black.withValues(alpha: 0.45),
-                  border: Border.all(color: color, width: on ? 2.5 : 1.5),
-                ),
-                child: Icon(
-                  beauty == CameraBeauty.skinMakeup
-                      ? Icons.brush_rounded
-                      : Icons.face_retouching_natural_rounded,
-                  color: color,
-                  size: 28,
-                ),
-              ),
-              const SizedBox(height: 3),
-              Text(
-                'Beleza',
-                style: BrandVisual.text(
-                  size: 13,
-                  weight: FontWeight.w800,
-                  color: color,
-                ).copyWith(
-                  shadows: const [Shadow(color: Colors.black, blurRadius: 6)],
-                ),
-              ),
-            ],
-          ),
-        ),
       ),
     );
   }
@@ -1725,6 +1938,7 @@ class _DebugPanel extends StatelessWidget {
       'olhos fechados: ${eyes != null ? '${(eyes * 100).round()}%' : '-'}'
           '${s?.eyesClosed == true ? ' SIM' : ''}',
       'horizonte: ${s?.horizonDegrees?.toStringAsFixed(1) ?? '-'}°',
+      'pés cortados: ${s?.feetCut == true ? 'SIM' : 'não'}',
       'nível: ${tilt?.toStringAsFixed(1) ?? '-'}°  '
           'tremor: ${shake.toStringAsFixed(2)}',
       if (luma != null)
@@ -1745,6 +1959,33 @@ class _DebugPanel extends StatelessWidget {
             fontSize: 12,
             fontFamily: 'Menlo',
             height: 1.3,
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// Vinheta no preview (a foto recebe a vinheta de verdade no filtro).
+class _VignetteOverlay extends StatelessWidget {
+  const _VignetteOverlay({required this.strength});
+
+  final double strength;
+
+  @override
+  Widget build(BuildContext context) {
+    final a = strength.clamp(0.0, 1.0);
+    return IgnorePointer(
+      child: DecoratedBox(
+        decoration: BoxDecoration(
+          gradient: RadialGradient(
+            radius: 0.95,
+            colors: [
+              Colors.transparent,
+              Colors.transparent,
+              Colors.black.withValues(alpha: 0.75 * a),
+            ],
+            stops: [0, 0.5 - a * 0.2, 1],
           ),
         ),
       ),

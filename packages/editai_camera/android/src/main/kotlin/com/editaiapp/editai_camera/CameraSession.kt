@@ -189,7 +189,7 @@ class CameraSession(
                         ?.let(onStats)
                 }
                 // ML Kit fecha o frame quando terminar.
-                handedOff = sceneAnalyzer.submit(image)
+                handedOff = sceneAnalyzer.submit(image, isFront)
             } finally {
                 if (!handedOff) image.close()
             }
@@ -285,7 +285,7 @@ class CameraSession(
     @Volatile var beauty = BeautySettings()
     @Volatile var portrait = false
 
-    fun takePicture(deviceRotation: Int, clarity: Float, callback: InfoCallback) {
+    fun takePicture(deviceRotation: Int, clarity: Float, grade: PhotoGrade, cropAspect: Float, callback: InfoCallback) {
         val beautyNow = beauty
         val portraitNow = portrait
         val capture = imageCapture ?: return callback(null, "not_open", "Câmera fechada")
@@ -304,7 +304,7 @@ class CameraSession(
             override fun onImageSaved(output: ImageCapture.OutputFileResults) {
                 try {
                     val out = File(context.cacheDir, "editai_camera_${System.currentTimeMillis()}.jpg")
-                    val (w, h) = PhotoProcessor.process(raw, out, clarity, beautyNow, portraitNow)
+                    val (w, h) = PhotoProcessor.process(raw, out, clarity, beautyNow, portraitNow, grade, cropAspect)
                     raw.delete()
                     callback(mapOf("path" to out.absolutePath, "width" to w, "height" to h), null, null)
                 } catch (e: Throwable) {

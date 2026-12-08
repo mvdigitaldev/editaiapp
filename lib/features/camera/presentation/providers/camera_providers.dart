@@ -37,13 +37,15 @@ class CameraPreferences {
     this.voiceEnabled = true,
     this.gridEnabled = true,
     this.sharpEnabled = true,
-    this.maxResolution = false,
+    // 48 MP (todo o sensor principal): mais detalhe que o app Câmera (24 MP).
+    this.maxResolution = true,
     this.beauty = CameraBeauty.off,
     this.beautyIntensity = CameraBeauty.defaultIntensity,
     this.lipShade = LipShade.rose,
     this.timer = CameraTimer.off,
     this.voiceShutter = false,
     this.portrait = false,
+    this.favoriteFilters = const [],
   });
 
   final bool tipsEnabled;
@@ -72,6 +74,9 @@ class CameraPreferences {
   /// Fundo desfocado atrás da pessoa.
   final bool portrait;
 
+  /// Filtros favoritos (segurar no filtro), na ordem em que foram marcados.
+  final List<String> favoriteFilters;
+
   CameraPreferences copyWith({
     bool? tipsEnabled,
     bool? voiceEnabled,
@@ -84,6 +89,7 @@ class CameraPreferences {
     CameraTimer? timer,
     bool? voiceShutter,
     bool? portrait,
+    List<String>? favoriteFilters,
   }) {
     return CameraPreferences(
       tipsEnabled: tipsEnabled ?? this.tipsEnabled,
@@ -97,6 +103,7 @@ class CameraPreferences {
       timer: timer ?? this.timer,
       voiceShutter: voiceShutter ?? this.voiceShutter,
       portrait: portrait ?? this.portrait,
+      favoriteFilters: favoriteFilters ?? this.favoriteFilters,
     );
   }
 }
@@ -111,13 +118,15 @@ class CameraPreferencesNotifier extends StateNotifier<CameraPreferences> {
   static const _voiceKey = 'camera_voice_enabled_v2';
   static const _gridKey = 'camera_grid_enabled';
   static const _sharpKey = 'camera_sharp_enabled';
-  static const _maxResKey = 'camera_max_resolution';
+  // v2: o padrão virou 48 MP; a chave antiga guardava "desligado" de todo mundo.
+  static const _maxResKey = 'camera_max_resolution_v2';
   static const _beautyKey = 'camera_beauty_level';
   static const _intensityKey = 'camera_beauty_intensity';
   static const _lipKey = 'camera_lip_shade';
   static const _timerKey = 'camera_timer';
   static const _voiceShutterKey = 'camera_voice_shutter';
   static const _portraitKey = 'camera_portrait';
+  static const _favoritesKey = 'camera_favorite_filters';
 
   Future<void> _load() async {
     try {
@@ -127,7 +136,7 @@ class CameraPreferencesNotifier extends StateNotifier<CameraPreferences> {
         voiceEnabled: prefs.getBool(_voiceKey) ?? true,
         gridEnabled: prefs.getBool(_gridKey) ?? true,
         sharpEnabled: prefs.getBool(_sharpKey) ?? true,
-        maxResolution: prefs.getBool(_maxResKey) ?? false,
+        maxResolution: prefs.getBool(_maxResKey) ?? true,
         beauty: CameraBeauty.fromIndex(prefs.getInt(_beautyKey)),
         beautyIntensity: CameraBeauty.clampIntensity(
           prefs.getDouble(_intensityKey) ?? CameraBeauty.defaultIntensity,
@@ -136,6 +145,7 @@ class CameraPreferencesNotifier extends StateNotifier<CameraPreferences> {
         timer: CameraTimer.fromIndex(prefs.getInt(_timerKey)),
         voiceShutter: prefs.getBool(_voiceShutterKey) ?? false,
         portrait: prefs.getBool(_portraitKey) ?? false,
+        favoriteFilters: prefs.getStringList(_favoritesKey) ?? const [],
       );
     } catch (_) {}
   }
@@ -154,6 +164,7 @@ class CameraPreferencesNotifier extends StateNotifier<CameraPreferences> {
       await prefs.setInt(_timerKey, state.timer.index);
       await prefs.setBool(_voiceShutterKey, state.voiceShutter);
       await prefs.setBool(_portraitKey, state.portrait);
+      await prefs.setStringList(_favoritesKey, state.favoriteFilters);
     } catch (_) {}
   }
 
@@ -177,9 +188,16 @@ class CameraPreferencesNotifier extends StateNotifier<CameraPreferences> {
     _save();
   }
 
-  /// Próximo nível: sem retoque → pele lisa → pele + maquiagem.
-  CameraBeauty cycleBeauty() {
-    state = state.copyWith(beauty: state.beauty.next);
+  /// Botão "Beleza": liga/desliga a pele lisa.
+  CameraBeauty toggleSkin() {
+    state = state.copyWith(beauty: state.beauty.toggledSkin);
+    _save();
+    return state.beauty;
+  }
+
+  /// Botão "Maquiagem": liga/desliga batom e blush.
+  CameraBeauty toggleMakeup() {
+    state = state.copyWith(beauty: state.beauty.toggledMakeup);
     _save();
     return state.beauty;
   }
@@ -211,6 +229,16 @@ class CameraPreferencesNotifier extends StateNotifier<CameraPreferences> {
     state = state.copyWith(portrait: !state.portrait);
     _save();
     return state.portrait;
+  }
+
+  /// Marca/desmarca um filtro como favorito. Devolve se ficou favorito.
+  bool toggleFavoriteFilter(String id) {
+    final list = [...state.favoriteFilters];
+    final added = !list.remove(id);
+    if (added) list.add(id);
+    state = state.copyWith(favoriteFilters: list);
+    _save();
+    return added;
   }
 
   void toggleGrid() {

@@ -40,6 +40,8 @@ final class EditaiCameraSession: NSObject, FlutterTexture,
 
   private var photoCompletion: Completion?
   private var pendingClarity: Double = 0
+  private var pendingGrade: PhotoGrade?
+  private var pendingCrop: Double = 0
 
   private lazy var ciContext = CIContext(options: [.cacheIntermediates: false])
 
@@ -317,7 +319,10 @@ final class EditaiCameraSession: NSObject, FlutterTexture,
 
   // MARK: - Foto
 
-  func takePicture(deviceRotation: Int, clarity: Double, completion: @escaping Completion) {
+  func takePicture(
+    deviceRotation: Int, clarity: Double, grade: PhotoGrade?, cropAspect: Double = 0,
+    completion: @escaping Completion
+  ) {
     sessionQueue.async { [self] in
       guard photoCompletion == nil else {
         completion(.failure(CameraError(code: "busy", message: "Foto em andamento")))
@@ -352,6 +357,8 @@ final class EditaiCameraSession: NSObject, FlutterTexture,
       }
 
       pendingClarity = clarity
+      pendingGrade = grade
+      pendingCrop = cropAspect
       pendingBeauty = currentBeauty
       pendingPortrait = currentPortrait
       photoCompletion = completion
@@ -365,6 +372,8 @@ final class EditaiCameraSession: NSObject, FlutterTexture,
   ) {
     let completion = photoCompletion
     let clarity = pendingClarity
+    let grade = pendingGrade
+    let crop = pendingCrop
     let beauty = pendingBeauty
     let portrait = pendingPortrait
     photoCompletion = nil
@@ -379,7 +388,9 @@ final class EditaiCameraSession: NSObject, FlutterTexture,
 
     processQueue.async { [self] in
       do {
-        let result = try process(data: data, clarity: clarity, beauty: beauty, portrait: portrait)
+        let result = try process(
+          data: data, clarity: clarity, beauty: beauty, portrait: portrait, grade: grade,
+          cropAspect: crop)
         completion?(.success(result))
       } catch let e as CameraError {
         completion?(.failure(e))
@@ -390,15 +401,28 @@ final class EditaiCameraSession: NSObject, FlutterTexture,
   }
 
   /// Aplica a orientação nos pixels, a nitidez/clareza e salva JPEG 95%.
-  private func process(data: Data, clarity: Double, beauty: BeautySettings, portrait: Bool)
+  private func process(
+    data: Data, clarity: Double, beauty: BeautySettings, portrait: Bool, grade: PhotoGrade?,
+    cropAspect: Double = 0
+  )
     throws
     -> [String: Any]
   {
     guard var image = CIImage(data: data, options: [.applyOrientationProperty: true]) else {
       throw CameraError(code: "capture_failed", message: "Não foi possível ler a foto")
     }
+    let iso = Self.iso(of: image)
+    // HDR do iPhone (o brilho extra das luzes na tela XDR): guarda a razão
+    // HDR ÷ normal para reaplicar depois dos ajustes. Sem isso a foto fica
+    // "apagada" perto da do app Câmera. Retrato e Flash retrô ficam sem HDR.
+    var hdrGain = (portrait || (grade?.film ?? 0) > 0) ? nil : Self.hdrGain(from: data, sdr: image)
+    // Recorte no formato pedido (ex.: 9:16) antes do resto: menos pixels.
+    if cropAspect > 0 && cropAspect < 1 {
+      image = Self.centerCrop(image, shortOverLong: cropAspect)
+      hdrGain = hdrGain.map { Self.centerCrop($0, shortOverLong: cropAspect) }
+    }
     if clarity > 0 {
-      image = Self.applyClarity(image, amount: clarity)
+      image = Self.applyClarity(image, amount: clarity, iso: iso)
     }
     // Pele/maquiagem depois da nitidez (senão ela devolve as marcas).
     if beauty.isActive {
@@ -409,14 +433,25 @@ final class EditaiCameraSession: NSObject, FlutterTexture,
     if portrait, let mask = PortraitRenderer.personMask(in: image) {
       image = PortraitRenderer.apply(image, mask: mask)
     }
+    // Filtro de cor (igual ao preview) por último.
+    if let grade = grade, grade.isActive {
+      image = GradeRenderer.apply(image, grade: grade)
+    }
 
     let colorSpace =
       image.colorSpace ?? CGColorSpace(name: CGColorSpace.sRGB) ?? CGColorSpaceCreateDeviceRGB()
     let quality = CIImageRepresentationOption(
       rawValue: kCGImageDestinationLossyCompressionQuality as String)
+    var options: [CIImageRepresentationOption: Any] = [quality: 0.95]
+    if #available(iOS 18.0, *), let gain = hdrGain, gain.extent == image.extent {
+      // Foto normal + mapa de ganho (HDR) no mesmo JPEG, como o app Câmera.
+      options[.hdrImage] = image.applyingFilter(
+        "CIMultiplyCompositing", parameters: [kCIInputBackgroundImageKey: gain]
+      ).cropped(to: image.extent)
+    }
     guard
       let jpeg = ciContext.jpegRepresentation(
-        of: image, colorSpace: colorSpace, options: [quality: 0.95])
+        of: image, colorSpace: colorSpace, options: options)
     else {
       throw CameraError(code: "capture_failed", message: "Falha ao gerar JPEG")
     }
@@ -435,25 +470,85 @@ final class EditaiCameraSession: NSObject, FlutterTexture,
     return result
   }
 
+  /// Recorta no centro para lado menor ÷ lado maior = [shortOverLong],
+  /// mantendo a orientação (em pé continua em pé).
+  static func centerCrop(_ image: CIImage, shortOverLong r: Double) -> CIImage {
+    let e = image.extent
+    let w = e.width, h = e.height
+    var rect = e
+    if w <= h {
+      // Em pé: largura / altura = r.
+      if w / h > r { rect.size.width = (h * r).rounded() } else { rect.size.height = (w / r).rounded() }
+    } else {
+      // Deitada: altura / largura = r.
+      if h / w > r { rect.size.height = (w * r).rounded() } else { rect.size.width = (h / r).rounded() }
+    }
+    rect.origin.x = (e.minX + (w - rect.width) / 2).rounded()
+    rect.origin.y = (e.minY + (h - rect.height) / 2).rounded()
+    // Volta a origem para (0, 0) para o JPEG e os filtros seguintes.
+    return image.cropped(to: rect)
+      .transformed(by: CGAffineTransform(translationX: -rect.minX, y: -rect.minY))
+  }
+
   /// "Clareza" no estilo das câmeras profissionais: contraste local (máscara
   /// de nitidez com raio grande) + detalhe fino + sombras levantadas.
-  static func applyClarity(_ image: CIImage, amount: Double) -> CIImage {
+  /// "Nítido": a foto do iPhone já sai nitidamente processada (Photonic
+  /// Engine), então aqui é só um toque — contraste local suave e, com boa
+  /// luz, um pouco de definição fina. Com ISO alto (pouca luz) não afia os
+  /// detalhes finos nem abre sombras: isso só realçaria o ruído.
+  static func applyClarity(_ image: CIImage, amount: Double, iso: Double? = nil) -> CIImage {
     let extent = image.extent
     let scale = max(extent.width, extent.height) / 4000
     let a = max(0, min(1, amount))
+    let lowLight = (iso ?? 100) > 400
     var out = image.clampedToExtent()
     out = out.applyingFilter(
       "CIUnsharpMask",
-      parameters: [kCIInputRadiusKey: 28 * scale, kCIInputIntensityKey: 0.35 * a])
-    out = out.applyingFilter(
-      "CIUnsharpMask",
-      parameters: [kCIInputRadiusKey: 1.6 * scale, kCIInputIntensityKey: 0.55 * a])
+      parameters: [kCIInputRadiusKey: 28 * scale, kCIInputIntensityKey: 0.22 * a])
+    if !lowLight {
+      out = out.applyingFilter(
+        "CIUnsharpMask",
+        parameters: [kCIInputRadiusKey: 1.2 * scale, kCIInputIntensityKey: 0.25 * a])
+    }
     out = out.applyingFilter(
       "CIHighlightShadowAdjust",
-      parameters: ["inputShadowAmount": 0.25 * a, "inputHighlightAmount": 1 - 0.15 * a])
-    out = out.applyingFilter("CIVibrance", parameters: ["inputAmount": 0.12 * a])
+      parameters: [
+        "inputShadowAmount": (lowLight ? 0.05 : 0.15) * a, "inputHighlightAmount": 1 - 0.1 * a,
+      ])
+    out = out.applyingFilter("CIVibrance", parameters: ["inputAmount": 0.1 * a])
     return out.cropped(to: extent)
   }
+
+  /// ISO da foto (EXIF), para saber se foi tirada com pouca luz.
+  static func iso(of image: CIImage) -> Double? {
+    let exif = image.properties[kCGImagePropertyExifDictionary as String] as? [String: Any]
+    if let list = exif?[kCGImagePropertyExifISOSpeedRatings as String] as? [NSNumber],
+      let first = list.first
+    {
+      return first.doubleValue
+    }
+    return nil
+  }
+
+  /// Quanto o HDR do iPhone clareia cada ponto (≥ 1), como uma imagem cinza
+  /// do mesmo tamanho da foto. Nil se a foto não tem HDR.
+  static func hdrGain(from data: Data, sdr: CIImage) -> CIImage? {
+    guard #available(iOS 18.0, *),
+      let hdr = CIImage(data: data, options: [.applyOrientationProperty: true, .expandToHDR: true]),
+      hdr.contentHeadroom > 1.05, hdr.extent == sdr.extent,
+      let kernel = gainKernel
+    else { return nil }
+    return kernel.apply(extent: sdr.extent, arguments: [hdr, sdr])
+  }
+
+  private static let gainKernel: CIColorKernel? = CIColorKernel(
+    source: """
+      kernel vec4 editaiHdrGain(__sample h, __sample s) {
+        vec3 w = vec3(0.2126, 0.7152, 0.0722);
+        float g = clamp((dot(h.rgb, w) + 0.002) / (dot(s.rgb, w) + 0.002), 1.0, 16.0);
+        return vec4(g, g, g, 1.0);
+      }
+      """)
 
   // MARK: - Preview (textura) e brilho
 

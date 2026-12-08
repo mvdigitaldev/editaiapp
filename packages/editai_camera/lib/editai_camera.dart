@@ -120,6 +120,7 @@ class EditaiSceneInfo {
     this.eyesClosed,
     this.eyeClosure,
     this.horizonDegrees,
+    this.feetCut = false,
   });
 
   factory EditaiSceneInfo.fromMap(Map<dynamic, dynamic> m) {
@@ -138,6 +139,7 @@ class EditaiSceneInfo {
       eyesClosed: m['eyesClosed'] as bool?,
       eyeClosure: (m['eyeClosure'] as num?)?.toDouble(),
       horizonDegrees: (m['horizon'] as num?)?.toDouble(),
+      feetCut: m['feetCut'] == true,
     );
   }
 
@@ -158,6 +160,9 @@ class EditaiSceneInfo {
 
   /// Inclinação do horizonte na imagem, em graus (só iOS, câmera traseira).
   final double? horizonDegrees;
+
+  /// Pessoa de corpo inteiro com os pés fora da foto (câmera traseira).
+  final bool feetCut;
 }
 
 /// Nota estética da foto (iOS 18+).
@@ -290,13 +295,29 @@ class EditaiCamera {
   /// [deviceRotation]: como a pessoa segura o celular, em graus no sentido
   /// anti-horário (0 = em pé, 90 = deitado com o topo à esquerda, 180, 270).
   /// [clarity]: 0–1, nitidez + clareza (contraste local) aplicada na foto.
+  /// [colorMatrix]: filtro de cor igual ao `ColorFilter.matrix` do preview
+  /// (20 valores, deslocamentos em 0–255), aplicado no nativo (rápido).
+  /// [vignette]: 0–1, bordas escurecidas igual ao preview.
+  /// [cropAspect]: lado menor ÷ lado maior para recortar a foto no centro
+  /// (ex.: 9/16 = formato dos Stories, em pé ou deitada). 0 = sem recorte.
+  /// [filmLook] (0–1): acabamento de filme só na foto — segura os brancos,
+  /// lava um pouco os pretos e põe grão.
   static Future<EditaiPhoto> takePicture({
     int deviceRotation = 0,
     double clarity = 0,
+    List<double>? colorMatrix,
+    double vignette = 0,
+    double cropAspect = 0,
+    double filmLook = 0,
   }) async {
     final m = await _invoke<Map>('takePicture', {
       'deviceRotation': deviceRotation,
       'clarity': clarity.clamp(0.0, 1.0),
+      if (colorMatrix != null && colorMatrix.length == 20)
+        'colorMatrix': colorMatrix,
+      'vignette': vignette.clamp(0.0, 1.0),
+      if (cropAspect > 0 && cropAspect < 1) 'cropAspect': cropAspect,
+      if (filmLook > 0) 'filmLook': filmLook.clamp(0.0, 1.0),
     });
     if (m == null) throw EditaiCameraException('capture_failed');
     final a = m['aesthetics'];

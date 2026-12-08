@@ -2,10 +2,19 @@ import 'package:editaiapp/features/camera/domain/camera_beauty.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 void main() {
-  test('botão Beleza alterna e volta ao começo', () {
-    expect(CameraBeauty.off.next, CameraBeauty.skin);
-    expect(CameraBeauty.skin.next, CameraBeauty.skinMakeup);
-    expect(CameraBeauty.skinMakeup.next, CameraBeauty.off);
+  test('Beleza e Maquiagem ligam e desligam cada um sem mexer no outro', () {
+    expect(CameraBeauty.off.toggledSkin, CameraBeauty.skin);
+    expect(CameraBeauty.off.toggledMakeup, CameraBeauty.makeup);
+    expect(CameraBeauty.skin.toggledMakeup, CameraBeauty.skinMakeup);
+    expect(CameraBeauty.skinMakeup.toggledSkin, CameraBeauty.makeup);
+    expect(CameraBeauty.makeup.toggledMakeup, CameraBeauty.off);
+    expect(CameraBeauty.skinMakeup.toggledMakeup, CameraBeauty.skin);
+  });
+
+  test('só maquiagem: batom sem pele lisa', () {
+    expect(CameraBeauty.makeup.smoothFor(1), 0);
+    expect(CameraBeauty.makeup.makeupFor(0.5), 0.5);
+    expect(CameraBeauty.fromIndex(3), CameraBeauty.makeup);
   });
 
   test('só a maquiagem liga o batom; desligado não mexe em nada', () {
