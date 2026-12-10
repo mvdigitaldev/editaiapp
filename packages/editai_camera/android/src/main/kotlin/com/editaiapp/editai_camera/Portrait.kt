@@ -15,11 +15,14 @@ import kotlin.math.roundToInt
  * Se não achar ninguém, a foto fica como está.
  */
 object Portrait {
-    /** Aplica no próprio bitmap (mutável, ARGB_8888). */
-    fun apply(bitmap: Bitmap) {
+    /**
+     * Aplica no próprio bitmap (mutável, ARGB_8888). [strength] 0–1, como a
+     * abertura: 0 = f/16 (quase nada), 0,5 = f/4.5 (padrão), 1 = f/1.4.
+     */
+    fun apply(bitmap: Bitmap, strength: Float = 0.5f) {
         try {
             val mask = personMask(bitmap) ?: return
-            blend(bitmap, mask)
+            blend(bitmap, mask, 0.0035f + 0.021f * strength.coerceIn(0f, 1f))
         } catch (_: OutOfMemoryError) {
             // Sem memória: entrega a foto sem o desfoque.
         }
@@ -67,11 +70,11 @@ object Portrait {
         }
     }
 
-    private fun blend(bitmap: Bitmap, mask: IntArray) {
+    private fun blend(bitmap: Bitmap, mask: IntArray, amount: Float) {
         val w = bitmap.width
         val h = bitmap.height
         // Fundo desfocado: reduz bastante e amplia de volta (2 passadas).
-        val f = max(4, (max(w, h) * 0.014f).roundToInt())
+        val f = max(2, (max(w, h) * amount).roundToInt())
         val s1 = Bitmap.createScaledBitmap(bitmap, max(1, w / f), max(1, h / f), true)
         val s2 = Bitmap.createScaledBitmap(s1, max(1, w / (f * 2)), max(1, h / (f * 2)), true)
         val s3 = Bitmap.createScaledBitmap(s2, max(1, w / f), max(1, h / f), true)

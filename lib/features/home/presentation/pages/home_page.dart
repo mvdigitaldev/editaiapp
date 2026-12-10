@@ -176,7 +176,8 @@ class _HomePageState extends ConsumerState<HomePage> {
                                 backgroundColor: const Color(0xFFE0F2FE),
                                 backgroundColorDark: const Color(0xFF0C4A6E),
                                 previewAsset: 'assets/home/hub_filtros.png',
-                                title: 'Tirar foto com dicas',
+                                title: 'Câmera com dicas',
+                                highlight: 'Destaque',
                                 description:
                                     'A câmera te ajuda a acertar a foto, já com filtro.',
                                 onTap: () =>
@@ -206,6 +207,7 @@ class _HomePageState extends ConsumerState<HomePage> {
                                 backgroundColorDark: const Color(0xFF14532D),
                                 previewAsset: 'assets/home/home_preview_ai.png',
                                 title: 'Editar com Inteligência Artificial',
+                                highlight: 'Destaque',
                                 description:
                                     'Faça montagens, troque o fundo, peça o que quiser.',
                                 onTap: () {

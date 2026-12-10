@@ -283,8 +283,13 @@ class EditaiCamera {
 
   /// Modo retrato: fundo desfocado atrás da pessoa. No iOS aparece ao vivo;
   /// no Android, só na foto.
-  static Future<void> setPortrait(bool enabled) =>
-      _invoke('setPortrait', {'enabled': enabled});
+  /// [strength] 0–1, como a abertura do iPhone: 0 = f/16, 0,5 = f/4.5,
+  /// 1 = f/1.4 (fundo bem desfocado).
+  static Future<void> setPortrait(bool enabled, {double strength = 0.5}) =>
+      _invoke('setPortrait', {
+        'enabled': enabled,
+        'strength': strength.clamp(0.0, 1.0),
+      });
 
   /// Foco e exposição no ponto tocado (0–1, como aparece na tela).
   static Future<void> setFocusPoint(double x, double y) =>

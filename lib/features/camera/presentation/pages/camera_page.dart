@@ -17,6 +17,7 @@ import '../../../editor/filter_presets/filter_grade_engine.dart';
 import '../../../editor/filter_presets/filter_grade_provider.dart';
 import '../../../editor/filter_presets/filter_preset.dart';
 import '../../../auth/presentation/providers/auth_provider.dart';
+import '../../domain/portrait_depth.dart';
 import '../../domain/camera_beauty.dart';
 import '../../domain/camera_filters.dart';
 import '../../domain/camera_modes.dart';
@@ -82,6 +83,10 @@ class _CameraPageState extends ConsumerState<CameraPage>
   /// Barrinha de intensidade + cores de batom (some sozinha).
   bool _beautyPanel = false;
   Timer? _beautyPanelTimer;
+
+  /// Barrinha de profundidade do retrato (f/).
+  bool _portraitPanel = false;
+  Timer? _portraitPanelTimer;
 
   bool _capturing = false;
 
@@ -178,6 +183,7 @@ class _CameraPageState extends ConsumerState<CameraPage>
     _focusTimer?.cancel();
     _filterToastTimer?.cancel();
     _beautyPanelTimer?.cancel();
+    _portraitPanelTimer?.cancel();
     _countdownTimer?.cancel();
     _voiceTimer?.cancel();
     _voice.dispose();
@@ -307,7 +313,10 @@ class _CameraPageState extends ConsumerState<CameraPage>
       await EditaiCamera.setFlash(_activeFlash);
       await _sendBeauty(prefs);
       try {
-        await EditaiCamera.setPortrait(prefs.portrait);
+        await EditaiCamera.setPortrait(
+          prefs.portrait,
+          strength: prefs.portraitStrength,
+        );
       } catch (_) {}
       if (!mounted) {
         await EditaiCamera.close();
@@ -580,6 +589,7 @@ class _CameraPageState extends ConsumerState<CameraPage>
   /// Mostra a barrinha e esconde depois de alguns segundos parada.
   void _keepBeautyPanel() {
     _beautyPanelTimer?.cancel();
+    _hidePortraitPanel();
     if (!_beautyPanel) setState(() => _beautyPanel = true);
     _beautyPanelTimer = Timer(const Duration(seconds: 5), () {
       if (mounted) setState(() => _beautyPanel = false);
@@ -698,7 +708,15 @@ class _CameraPageState extends ConsumerState<CameraPage>
   void _togglePortrait() {
     HapticFeedback.selectionClick();
     final on = ref.read(cameraPreferencesProvider.notifier).togglePortrait();
-    EditaiCamera.setPortrait(on).catchError((_) {});
+    EditaiCamera.setPortrait(
+      on,
+      strength: ref.read(cameraPreferencesProvider).portraitStrength,
+    ).catchError((_) {});
+    if (on) {
+      _keepPortraitPanel();
+    } else {
+      _hidePortraitPanel();
+    }
     final live = _preview?.liveBeauty ?? false;
     _showToast(
       on
@@ -708,6 +726,36 @@ class _CameraPageState extends ConsumerState<CameraPage>
           : 'Retrato desligado',
       ms: 1500,
     );
+  }
+
+  /// Mostra a barrinha do retrato e esconde depois de alguns segundos parada.
+  void _keepPortraitPanel() {
+    _portraitPanelTimer?.cancel();
+    if (_beautyPanel) {
+      _beautyPanelTimer?.cancel();
+      _beautyPanel = false;
+    }
+    if (!_portraitPanel) setState(() => _portraitPanel = true);
+    _portraitPanelTimer = Timer(const Duration(seconds: 5), () {
+      if (mounted) setState(() => _portraitPanel = false);
+    });
+  }
+
+  void _hidePortraitPanel() {
+    _portraitPanelTimer?.cancel();
+    if (_portraitPanel) setState(() => _portraitPanel = false);
+  }
+
+  void _onPortraitStrength(double v, {bool done = false}) {
+    final notifier = ref.read(cameraPreferencesProvider.notifier);
+    final before = PortraitDepth.fNumber(
+      ref.read(cameraPreferencesProvider).portraitStrength,
+    );
+    notifier.setPortraitStrength(v, save: done);
+    // Um "clique" a cada parada de abertura, como no iPhone.
+    if (PortraitDepth.fNumber(v) != before) HapticFeedback.selectionClick();
+    EditaiCamera.setPortrait(true, strength: v).catchError((_) {});
+    _keepPortraitPanel();
   }
 
   Future<void> _toggleFlash() async {
@@ -1092,6 +1140,18 @@ class _CameraPageState extends ConsumerState<CameraPage>
                         ),
                       ),
                     ),
+                    if (_portraitPanel && prefs.portrait)
+                      Positioned(
+                        left: 10,
+                        right: 76,
+                        bottom: 168,
+                        child: _PortraitPanel(
+                          strength: prefs.portraitStrength,
+                          onChanged: (v) => _onPortraitStrength(v),
+                          onChangeEnd: (v) =>
+                              _onPortraitStrength(v, done: true),
+                        ),
+                      ),
                     if (_beautyPanel && prefs.beauty.isOn)
                       Positioned(
                         left: 10,
@@ -1786,6 +1846,66 @@ class _BeautyPanel extends StatelessWidget {
   }
 }
 
+/// Barrinha de profundidade do retrato, mostrada em f/ como no iPhone.
+class _PortraitPanel extends StatelessWidget {
+  const _PortraitPanel({
+    required this.strength,
+    required this.onChanged,
+    required this.onChangeEnd,
+  });
+
+  final double strength;
+  final ValueChanged<double> onChanged;
+  final ValueChanged<double> onChangeEnd;
+
+  @override
+  Widget build(BuildContext context) {
+    final small = BrandVisual.text(
+      size: 13,
+      weight: FontWeight.w700,
+      color: Colors.white70,
+    );
+    return Container(
+      padding: const EdgeInsets.fromLTRB(14, 10, 14, 6),
+      decoration: BoxDecoration(
+        color: Colors.black.withValues(alpha: 0.6),
+        borderRadius: BorderRadius.circular(20),
+      ),
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Text(
+            'Profundidade  ${PortraitDepth.label(strength)}',
+            style: BrandVisual.text(
+              size: 16,
+              weight: FontWeight.w800,
+              color: const Color(0xFFFFC83D),
+            ),
+          ),
+          Row(
+            children: [
+              Text('f/16', style: small),
+              Expanded(
+                child: Slider(
+                  value: strength,
+                  activeColor: const Color(0xFFFFC83D),
+                  inactiveColor: Colors.white24,
+                  semanticFormatterCallback: (v) =>
+                      'Profundidade ${PortraitDepth.label(v)}',
+                  onChanged: onChanged,
+                  onChangeEnd: onChangeEnd,
+                ),
+              ),
+              Text('f/1.4', style: small),
+            ],
+          ),
+          Text('Mais à direita = fundo mais desfocado', style: small),
+        ],
+      ),
+    );
+  }
+}
+
 class _ZoomToggle extends StatelessWidget {
   const _ZoomToggle({
     required this.zoom,
@@ -1841,7 +1961,8 @@ class _ZoomToggle extends StatelessWidget {
     return Container(
       padding: const EdgeInsets.all(3),
       decoration: BoxDecoration(
-        color: Colors.black.withValues(alpha: 0.35),
+        // Mesmo fundo leve da barra de botões da direita.
+        color: Colors.black.withValues(alpha: 0.16),
         borderRadius: BorderRadius.circular(30),
       ),
       child: Row(

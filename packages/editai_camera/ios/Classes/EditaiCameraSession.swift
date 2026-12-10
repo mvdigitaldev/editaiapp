@@ -55,6 +55,9 @@ final class EditaiCameraSession: NSObject, FlutterTexture,
   private var facesTime: CFAbsoluteTime = 0
   private var portrait = false
   private var pendingPortrait = false
+  /// Força do desfoque do retrato (0 = f/16, 1 = f/1.4).
+  private var portraitStrength: Double = 0.5
+  private var pendingPortraitStrength: Double = 0.5
   private let maskQueue = DispatchQueue(label: "editai.camera.portrait", qos: .userInitiated)
   private var maskBusy = false
   private var latestMask: CIImage?
@@ -298,9 +301,10 @@ final class EditaiCameraSession: NSObject, FlutterTexture,
     beautyLock.unlock()
   }
 
-  func setPortrait(_ on: Bool) {
+  func setPortrait(_ on: Bool, strength: Double) {
     beautyLock.lock()
     portrait = on
+    portraitStrength = max(0, min(1, strength))
     if !on { latestMask = nil }
     beautyLock.unlock()
   }
@@ -309,6 +313,12 @@ final class EditaiCameraSession: NSObject, FlutterTexture,
     beautyLock.lock()
     defer { beautyLock.unlock() }
     return portrait
+  }
+
+  private var currentPortraitStrength: Double {
+    beautyLock.lock()
+    defer { beautyLock.unlock() }
+    return portraitStrength
   }
 
   private var currentBeauty: BeautySettings {
@@ -361,6 +371,7 @@ final class EditaiCameraSession: NSObject, FlutterTexture,
       pendingCrop = cropAspect
       pendingBeauty = currentBeauty
       pendingPortrait = currentPortrait
+      pendingPortraitStrength = currentPortraitStrength
       photoCompletion = completion
       photoOutput.capturePhoto(with: settings, delegate: self)
     }
@@ -376,6 +387,7 @@ final class EditaiCameraSession: NSObject, FlutterTexture,
     let crop = pendingCrop
     let beauty = pendingBeauty
     let portrait = pendingPortrait
+    let portraitStrength = pendingPortraitStrength
     photoCompletion = nil
 
     guard error == nil, let data = photo.fileDataRepresentation() else {
@@ -389,7 +401,8 @@ final class EditaiCameraSession: NSObject, FlutterTexture,
     processQueue.async { [self] in
       do {
         let result = try process(
-          data: data, clarity: clarity, beauty: beauty, portrait: portrait, grade: grade,
+          data: data, clarity: clarity, beauty: beauty, portrait: portrait,
+          portraitStrength: portraitStrength, grade: grade,
           cropAspect: crop)
         completion?(.success(result))
       } catch let e as CameraError {
@@ -402,7 +415,8 @@ final class EditaiCameraSession: NSObject, FlutterTexture,
 
   /// Aplica a orientação nos pixels, a nitidez/clareza e salva JPEG 95%.
   private func process(
-    data: Data, clarity: Double, beauty: BeautySettings, portrait: Bool, grade: PhotoGrade?,
+    data: Data, clarity: Double, beauty: BeautySettings, portrait: Bool,
+    portraitStrength: Double = 0.5, grade: PhotoGrade?,
     cropAspect: Double = 0
   )
     throws
@@ -431,7 +445,7 @@ final class EditaiCameraSession: NSObject, FlutterTexture,
     }
     // Modo retrato: fundo desfocado (só se achar uma pessoa).
     if portrait, let mask = PortraitRenderer.personMask(in: image) {
-      image = PortraitRenderer.apply(image, mask: mask)
+      image = PortraitRenderer.apply(image, mask: mask, strength: portraitStrength)
     }
     // Filtro de cor (igual ao preview) por último.
     if let grade = grade, grade.isActive {
@@ -613,7 +627,8 @@ final class EditaiCameraSession: NSObject, FlutterTexture,
       let age = now - maskTime
       beautyLock.unlock()
       if let mask = mask, age < 0.6 {
-        result = PortraitRenderer.apply(result, mask: mask)
+        result = PortraitRenderer.apply(
+          result, mask: mask, strength: currentPortraitStrength)
         changed = true
       }
     }

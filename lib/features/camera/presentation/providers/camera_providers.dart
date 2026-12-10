@@ -5,6 +5,7 @@ import 'package:supabase_flutter/supabase_flutter.dart';
 import '../../../editor/filter_presets/filter_preset.dart';
 import '../../data/camera_filters_datasource.dart';
 import '../../data/camera_tips_datasource.dart';
+import '../../domain/portrait_depth.dart';
 import '../../domain/camera_filter_def.dart';
 import '../../domain/camera_filters.dart';
 import '../../domain/camera_modes.dart';
@@ -52,6 +53,7 @@ class CameraPreferences {
     this.timer = CameraTimer.off,
     this.voiceShutter = false,
     this.portrait = false,
+    this.portraitStrength = PortraitDepth.defaultStrength,
     this.favoriteFilters = const [],
   });
 
@@ -81,6 +83,9 @@ class CameraPreferences {
   /// Fundo desfocado atrás da pessoa.
   final bool portrait;
 
+  /// Profundidade do retrato (0 = f/16, 1 = f/1.4).
+  final double portraitStrength;
+
   /// Filtros favoritos (segurar no filtro), na ordem em que foram marcados.
   final List<String> favoriteFilters;
 
@@ -96,6 +101,7 @@ class CameraPreferences {
     CameraTimer? timer,
     bool? voiceShutter,
     bool? portrait,
+    double? portraitStrength,
     List<String>? favoriteFilters,
   }) {
     return CameraPreferences(
@@ -110,6 +116,7 @@ class CameraPreferences {
       timer: timer ?? this.timer,
       voiceShutter: voiceShutter ?? this.voiceShutter,
       portrait: portrait ?? this.portrait,
+      portraitStrength: portraitStrength ?? this.portraitStrength,
       favoriteFilters: favoriteFilters ?? this.favoriteFilters,
     );
   }
@@ -133,6 +140,7 @@ class CameraPreferencesNotifier extends StateNotifier<CameraPreferences> {
   static const _timerKey = 'camera_timer';
   static const _voiceShutterKey = 'camera_voice_shutter';
   static const _portraitKey = 'camera_portrait';
+  static const _portraitStrengthKey = 'camera_portrait_strength';
   static const _favoritesKey = 'camera_favorite_filters';
 
   Future<void> _load() async {
@@ -153,6 +161,9 @@ class CameraPreferencesNotifier extends StateNotifier<CameraPreferences> {
         timer: CameraTimer.fromIndex(prefs.getInt(_timerKey)),
         voiceShutter: prefs.getBool(_voiceShutterKey) ?? false,
         portrait: prefs.getBool(_portraitKey) ?? false,
+        portraitStrength: (prefs.getDouble(_portraitStrengthKey) ??
+                PortraitDepth.defaultStrength)
+            .clamp(0.0, 1.0),
         favoriteFilters: prefs.getStringList(_favoritesKey) ?? const [],
       );
     } catch (_) {}
@@ -172,6 +183,7 @@ class CameraPreferencesNotifier extends StateNotifier<CameraPreferences> {
       await prefs.setInt(_timerKey, state.timer.index);
       await prefs.setBool(_voiceShutterKey, state.voiceShutter);
       await prefs.setBool(_portraitKey, state.portrait);
+      await prefs.setDouble(_portraitStrengthKey, state.portraitStrength);
       await prefs.setStringList(_favoritesKey, state.favoriteFilters);
     } catch (_) {}
   }
@@ -231,6 +243,11 @@ class CameraPreferencesNotifier extends StateNotifier<CameraPreferences> {
     state = state.copyWith(voiceShutter: !state.voiceShutter);
     _save();
     return state.voiceShutter;
+  }
+
+  void setPortraitStrength(double v, {bool save = true}) {
+    state = state.copyWith(portraitStrength: v.clamp(0.0, 1.0));
+    if (save) _save();
   }
 
   bool togglePortrait() {

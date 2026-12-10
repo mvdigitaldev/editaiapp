@@ -191,6 +191,8 @@ class EditaiCameraPlugin :
 
             "setPortrait" -> {
                 session?.portrait = call.argument<Boolean>("enabled") ?: false
+                session?.portraitStrength =
+                    (call.argument<Double>("strength") ?: 0.5).toFloat().coerceIn(0f, 1f)
                 result.success(null)
             }
 

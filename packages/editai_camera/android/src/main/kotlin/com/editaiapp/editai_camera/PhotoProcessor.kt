@@ -46,7 +46,7 @@ object PhotoProcessor {
     /** Acima disso não aplica clareza (memória); só endireita. */
     private const val CLARITY_MAX_PIXELS = 26_000_000L
 
-    fun process(input: File, output: File, clarity: Float, beauty: BeautySettings = BeautySettings(), portrait: Boolean = false, grade: PhotoGrade = PhotoGrade(null, 0f), cropAspect: Float = 0f): Pair<Int, Int> {
+    fun process(input: File, output: File, clarity: Float, beauty: BeautySettings = BeautySettings(), portrait: Boolean = false, grade: PhotoGrade = PhotoGrade(null, 0f), cropAspect: Float = 0f, portraitStrength: Float = 0.5f): Pair<Int, Int> {
         val orientation = ExifInterface(input.absolutePath)
             .getAttributeInt(ExifInterface.TAG_ORIENTATION, ExifInterface.ORIENTATION_NORMAL)
 
@@ -91,7 +91,7 @@ object PhotoProcessor {
             if (bitmap.isMutable) {
                 if (effects) {
                     Beauty.apply(bitmap, beauty)
-                    if (portrait) Portrait.apply(bitmap)
+                    if (portrait) Portrait.apply(bitmap, portraitStrength)
                 }
                 // Filtro de cor (igual ao preview) por último.
                 if (grade.isActive) Grade.apply(bitmap, grade)

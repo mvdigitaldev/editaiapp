@@ -49,14 +49,17 @@ enum PortraitRenderer {
   }
 
   /// Fundo desfocado com transição suave na borda da pessoa.
-  static func apply(_ image: CIImage, mask: CIImage) -> CIImage {
+  /// [strength] 0–1, como a abertura do iPhone: 0 = f/16 (quase nada),
+  /// 0,5 = f/4.5 (padrão), 1 = f/1.4 (fundo bem desfocado).
+  static func apply(_ image: CIImage, mask: CIImage, strength: Double = 0.5) -> CIImage {
     let extent = image.extent
     let longSide = max(extent.width, extent.height)
+    let amount = blurFactor(strength)
     // Desfoca numa cópia pequena (rápido) e amplia de volta.
     let s: CGFloat = 0.25
     let blurred = image.clampedToExtent()
       .transformed(by: CGAffineTransform(scaleX: s, y: s))
-      .applyingGaussianBlur(sigma: Double(longSide * 0.014 * s))
+      .applyingGaussianBlur(sigma: Double(longSide * amount * s))
       .transformed(by: CGAffineTransform(scaleX: 1 / s, y: 1 / s))
       .cropped(to: extent)
     let soft = mask.clampedToExtent()
@@ -66,6 +69,11 @@ enum PortraitRenderer {
       "CIBlendWithMask",
       parameters: [kCIInputBackgroundImageKey: blurred, kCIInputMaskImageKey: soft]
     ).cropped(to: extent)
+  }
+
+  /// Desfoque (fração do lado maior). Em 0,5 é o mesmo de antes (0,014).
+  static func blurFactor(_ strength: Double) -> CGFloat {
+    CGFloat(0.0035 + 0.021 * max(0, min(1, strength)))
   }
 
   /// Fração da imagem ocupada pela pessoa (0–1), por amostragem.

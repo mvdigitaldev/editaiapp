@@ -114,7 +114,9 @@ public class EditaiCameraPlugin: NSObject, FlutterPlugin, FlutterStreamHandler {
       result(nil)
 
     case "setPortrait":
-      session?.setPortrait(args["enabled"] as? Bool ?? false)
+      session?.setPortrait(
+        args["enabled"] as? Bool ?? false,
+        strength: (args["strength"] as? NSNumber)?.doubleValue ?? 0.5)
       result(nil)
 
     case "takePicture":
