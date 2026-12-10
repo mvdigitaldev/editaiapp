@@ -1,5 +1,4 @@
 import 'dart:io';
-import 'dart:ui' as ui;
 
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -13,69 +12,74 @@ import '../../../editor/presentation/pages/edit_image_page.dart';
 import '../../domain/tip_log.dart';
 import '../widgets/camera_tips_sheet.dart';
 
-/// Foto recém-tirada + o que fazer com ela, em botões grandes.
+/// Uma foto tirada na câmera do Editaí, com a nota e as dicas da hora.
+class CameraShot {
+  const CameraShot({
+    required this.path,
+    this.aestheticsScore,
+    this.tips = const [],
+  });
+
+  final String path;
+
+  /// Nota da IA da Apple para a foto (-1 a 1). Null quando indisponível.
+  final double? aestheticsScore;
+
+  /// Dicas que apareceram enquanto a pessoa preparava esta foto.
+  final List<TipLogEntry> tips;
+}
+
+/// Fotos tiradas + o que fazer com elas, em botões grandes.
+///
+/// [shots] vem da mais nova para a mais antiga; arrastar para a direita
+/// mostra as anteriores, como no app Fotos do iPhone.
 ///
 /// Devolve `true` no pop quando a pessoa escolhe "Usar esta foto"
 /// (modo [useMode], quando a câmera foi aberta por outra tela).
 class CameraResultPage extends ConsumerStatefulWidget {
   const CameraResultPage({
     super.key,
-    required this.imagePath,
+    required this.shots,
     this.useMode = false,
-    this.aestheticsScore,
-    this.tips = const [],
+    this.alreadySaved = false,
   });
 
-  /// Dicas que apareceram enquanto a pessoa preparava esta foto.
-  final List<TipLogEntry> tips;
-
-  final String imagePath;
+  final List<CameraShot> shots;
   final bool useMode;
 
-  /// Nota da IA da Apple para a foto (-1 a 1). Null quando indisponível.
-  final double? aestheticsScore;
+  /// A câmera já salvou as fotos na galeria.
+  final bool alreadySaved;
 
   @override
   ConsumerState<CameraResultPage> createState() => _CameraResultPageState();
 }
 
 class _CameraResultPageState extends ConsumerState<CameraResultPage> {
+  late final PageController _pages = PageController();
+  int _index = 0;
   bool _saving = false;
-  bool _saved = false;
-  String? _qualityLabel;
+  late final Set<String> _saved = {
+    if (widget.alreadySaved) ...widget.shots.map((s) => s.path),
+  };
+
+  CameraShot get _shot => widget.shots[_index];
+  String get _path => _shot.path;
 
   @override
-  void initState() {
-    super.initState();
-    _readQuality();
-  }
-
-  /// Lê só o cabeçalho da imagem (sem decodificar) para mostrar os megapixels.
-  Future<void> _readQuality() async {
-    try {
-      final bytes = await File(widget.imagePath).readAsBytes();
-      final buffer = await ui.ImmutableBuffer.fromUint8List(bytes);
-      final descriptor = await ui.ImageDescriptor.encoded(buffer);
-      final mp = descriptor.width * descriptor.height / 1e6;
-      descriptor.dispose();
-      buffer.dispose();
-      if (!mounted) return;
-      setState(() {
-        _qualityLabel = mp >= 8
-            ? 'Alta qualidade · ${mp.round()} MP'
-            : '${mp.toStringAsFixed(1)} MP';
-      });
-    } catch (_) {}
+  void dispose() {
+    _pages.dispose();
+    super.dispose();
   }
 
   Future<void> _save() async {
-    if (_saving || _saved) return;
+    final path = _path;
+    if (_saving || _saved.contains(path)) return;
     setState(() => _saving = true);
-    final ok = await saveLocalImageToGallery(widget.imagePath);
+    final ok = await saveLocalImageToGallery(path);
     if (!mounted) return;
     setState(() {
       _saving = false;
-      _saved = ok;
+      if (ok) _saved.add(path);
     });
     ScaffoldMessenger.of(context).showSnackBar(
       SnackBar(
@@ -90,12 +94,13 @@ class _CameraResultPageState extends ConsumerState<CameraResultPage> {
   }
 
   Future<void> _edit() async {
-    final bytes = await File(widget.imagePath).readAsBytes();
+    final path = _path;
+    final bytes = await File(path).readAsBytes();
     if (!mounted) return;
     await Navigator.of(context).push(
       MaterialPageRoute(
         builder: (_) => ManualEditorPage(
-          imagePath: widget.imagePath,
+          imagePath: path,
           originalBytes: bytes,
         ),
       ),
@@ -103,22 +108,26 @@ class _CameraResultPageState extends ConsumerState<CameraResultPage> {
   }
 
   void _improveWithAi() {
+    final path = _path;
     Navigator.of(context).push(
       MaterialPageRoute(
-        builder: (_) => EditImagePage(initialImagePath: widget.imagePath),
+        builder: (_) => EditImagePage(initialImagePath: path),
       ),
     );
   }
 
   Future<void> _share() async {
     await SharePlus.instance.share(
-      ShareParams(files: [XFile(widget.imagePath)]),
+      ShareParams(files: [XFile(_path)]),
     );
   }
 
   @override
   Widget build(BuildContext context) {
     final plansOn = ref.watch(enablePlansProvider).valueOrNull == true;
+    final shot = _shot;
+    final total = widget.shots.length;
+    final saved = _saved.contains(shot.path);
 
     return Scaffold(
       backgroundColor: Colors.black,
@@ -137,7 +146,7 @@ class _CameraResultPageState extends ConsumerState<CameraResultPage> {
                     ),
                     icon: const Icon(Icons.arrow_back_rounded, size: 26),
                     label: Text(
-                      'Tirar outra',
+                      widget.alreadySaved ? 'Voltar à câmera' : 'Tirar outra',
                       style: BrandVisual.text(
                         size: 17,
                         weight: FontWeight.w700,
@@ -145,76 +154,76 @@ class _CameraResultPageState extends ConsumerState<CameraResultPage> {
                       ),
                     ),
                   ),
+                  const Spacer(),
+                  if (total > 1)
+                    Padding(
+                      padding: const EdgeInsets.only(right: 18),
+                      child: Text(
+                        '${_index + 1} de $total',
+                        style: BrandVisual.text(
+                          size: 16,
+                          weight: FontWeight.w700,
+                          color: Colors.white70,
+                        ),
+                      ),
+                    ),
                 ],
               ),
             ),
             Expanded(
-              child: Padding(
-                padding: const EdgeInsets.symmetric(horizontal: 16),
-                child: Stack(
-                  children: [
-                    Positioned.fill(
-                      child: ClipRRect(
-                        borderRadius: BorderRadius.circular(18),
-                        child: Image.file(
-                          File(widget.imagePath),
-                          fit: BoxFit.contain,
-                          semanticLabel: 'Foto que você acabou de tirar',
+              child: PageView.builder(
+                controller: _pages,
+                // A mais nova fica na ponta; arrastar para a direita
+                // mostra as anteriores.
+                reverse: true,
+                itemCount: total,
+                onPageChanged: (i) => setState(() => _index = i),
+                itemBuilder: (context, i) {
+                  final s = widget.shots[i];
+                  return Padding(
+                    padding: const EdgeInsets.symmetric(horizontal: 16),
+                    child: Stack(
+                      children: [
+                        Positioned.fill(
+                          child: ClipRRect(
+                            borderRadius: BorderRadius.circular(18),
+                            child: Image.file(
+                              File(s.path),
+                              fit: BoxFit.contain,
+                              semanticLabel: i == 0
+                                  ? 'Foto que você acabou de tirar'
+                                  : 'Foto ${i + 1} de $total',
+                            ),
+                          ),
                         ),
-                      ),
+                        if (s.aestheticsScore != null)
+                          Positioned(
+                            left: 12,
+                            right: 12,
+                            bottom: 12,
+                            child: _ScoreCard(score: s.aestheticsScore!),
+                          ),
+                      ],
                     ),
-                    if (widget.aestheticsScore != null)
-                      Positioned(
-                        left: 12,
-                        right: 12,
-                        bottom: 12,
-                        child: _ScoreCard(score: widget.aestheticsScore!),
-                      ),
-                    if (_qualityLabel != null)
-                      Positioned(
-                        top: 12,
-                        left: 12,
-                        child: Container(
-                          padding: const EdgeInsets.symmetric(
-                            horizontal: 12,
-                            vertical: 6,
-                          ),
-                          decoration: BoxDecoration(
-                            color: Colors.black.withValues(alpha: 0.6),
-                            borderRadius: BorderRadius.circular(20),
-                          ),
-                          child: Row(
-                            mainAxisSize: MainAxisSize.min,
-                            children: [
-                              const Icon(
-                                Icons.hd_rounded,
-                                color: Color(0xFFFFC83D),
-                                size: 20,
-                              ),
-                              const SizedBox(width: 6),
-                              Text(
-                                _qualityLabel!,
-                                style: BrandVisual.text(
-                                  size: 15,
-                                  weight: FontWeight.w700,
-                                  color: Colors.white,
-                                ),
-                              ),
-                            ],
-                          ),
-                        ),
-                      ),
-                  ],
-                ),
+                  );
+                },
               ),
             ),
-            if (widget.tips.isNotEmpty)
+            if (total > 1)
               Padding(
-                padding: const EdgeInsets.only(top: 8),
+                padding: const EdgeInsets.only(top: 6),
+                child: Text(
+                  'Arraste para o lado para ver as outras fotos',
+                  style: BrandVisual.text(size: 14, color: Colors.white54),
+                ),
+              ),
+            if (shot.tips.isNotEmpty)
+              Padding(
+                padding: const EdgeInsets.only(top: 4),
                 child: TextButton.icon(
                   onPressed: () => showCameraTipsSheet(
                     context,
-                    entries: widget.tips,
+                    entries: shot.tips,
                     title: 'Dicas desta foto',
                     showSettings: false,
                   ),
@@ -224,7 +233,7 @@ class _CameraResultPageState extends ConsumerState<CameraResultPage> {
                   ),
                   icon: const Icon(Icons.lightbulb_rounded),
                   label: Text(
-                    'Ver as dicas desta foto (${widget.tips.length})',
+                    'Ver as dicas desta foto (${shot.tips.length})',
                     style: BrandVisual.text(
                       size: 17,
                       weight: FontWeight.w700,
@@ -249,10 +258,10 @@ class _CameraResultPageState extends ConsumerState<CameraResultPage> {
                           children: [
                             Expanded(
                               child: _BigButton(
-                                icon: _saved
+                                icon: saved
                                     ? Icons.check_circle_rounded
                                     : Icons.download_rounded,
-                                label: _saved ? 'Salva!' : 'Salvar',
+                                label: saved ? 'Salva!' : 'Salvar',
                                 color: const Color(0xFF22C55E),
                                 loading: _saving,
                                 onTap: _save,

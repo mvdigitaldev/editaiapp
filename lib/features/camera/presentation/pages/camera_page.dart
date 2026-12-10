@@ -27,6 +27,7 @@ import '../../domain/fabiano_voice.dart';
 import '../../domain/photo_tip_library.dart';
 import '../../domain/scene_kind.dart';
 import '../../domain/scene_signals.dart';
+import '../../../../core/utils/image_save_utils.dart';
 import '../../domain/tip_engine.dart';
 import '../../domain/tip_log.dart';
 import '../providers/camera_providers.dart';
@@ -89,6 +90,14 @@ class _CameraPageState extends ConsumerState<CameraPage>
   Timer? _portraitPanelTimer;
 
   bool _capturing = false;
+
+  /// Fotos tiradas enquanto o app está aberto (já salvas na galeria), da
+  /// mais nova para a mais antiga. A mais nova aparece na miniatura ao lado
+  /// do botão, como na câmera do iPhone.
+  static final List<CameraShot> _taken = [];
+  static const int _maxTaken = 40;
+
+  String? get _lastPhotoPath => _taken.isEmpty ? null : _taken.first.path;
 
   /// Tela branca que serve de flash na câmera da frente (Flash retrô).
   bool _screenFlash = false;
@@ -869,25 +878,70 @@ class _CameraPageState extends ConsumerState<CameraPage>
     }
 
     if (!mounted || outputPath == null) return;
+    final path = outputPath;
+    final score = aesthetics?.isUtility == true ? null : aesthetics?.score;
 
-    final used = await Navigator.of(context).push<bool>(
+    // Aberta por outra tela (editor): mostra a foto para confirmar o uso.
+    if (widget.args.returnPhotoPath) {
+      final used = await Navigator.of(context).push<bool>(
+        MaterialPageRoute(
+          builder: (_) => CameraResultPage(
+            shots: [
+              CameraShot(path: path, aestheticsScore: score, tips: photoTips),
+            ],
+            useMode: true,
+          ),
+        ),
+      );
+      if (!mounted) return;
+      if (used == true) {
+        Navigator.of(context).pop(path);
+        return;
+      }
+      _tipEngine.reset();
+      return;
+    }
+
+    // Igual à câmera do celular: salva direto na galeria e continua
+    // na câmera, com a miniatura da foto no canto.
+    setState(() {
+      _taken.insert(
+        0,
+        CameraShot(path: path, aestheticsScore: score, tips: photoTips),
+      );
+      if (_taken.length > _maxTaken) _taken.removeLast();
+    });
+    _tipEngine.reset();
+    final ok = await saveLocalImageToGallery(path);
+    if (!ok && mounted) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text(
+            'Não deu para salvar na galeria. Verifique a permissão de Fotos.',
+            style: TextStyle(fontSize: 17),
+          ),
+        ),
+      );
+    }
+  }
+
+  /// Toque na miniatura: abre a última foto; arrastando para o lado, as
+  /// outras tiradas desde que o app abriu.
+  Future<void> _openLastPhoto() async {
+    if (_capturing) return;
+    _taken.removeWhere((s) => !File(s.path).existsSync());
+    if (_taken.isEmpty) {
+      setState(() {});
+      return;
+    }
+    await Navigator.of(context).push<bool>(
       MaterialPageRoute(
         builder: (_) => CameraResultPage(
-          imagePath: outputPath!,
-          useMode: widget.args.returnPhotoPath,
-          aestheticsScore:
-              aesthetics?.isUtility == true ? null : aesthetics?.score,
-          tips: photoTips,
+          shots: List.of(_taken),
+          alreadySaved: true,
         ),
       ),
     );
-
-    if (!mounted) return;
-    if (used == true && widget.args.returnPhotoPath) {
-      Navigator.of(context).pop(outputPath);
-      return;
-    }
-    _tipEngine.reset();
   }
 
   // ---------------------------------------------------------------- UI
@@ -1120,6 +1174,9 @@ class _CameraPageState extends ConsumerState<CameraPage>
                           onPortrait: _togglePortrait,
                           onBeauty: () => _toggleBeauty(makeup: false),
                           onMakeup: () => _toggleBeauty(makeup: true),
+                          onSharp: ref
+                              .read(cameraPreferencesProvider.notifier)
+                              .toggleSharp,
                         ),
                       ),
                     ),
@@ -1174,10 +1231,8 @@ class _CameraPageState extends ConsumerState<CameraPage>
                         capturing: _capturing,
                         enabled: _status == _CameraStatus.ready,
                         canSwitch: _hasFront,
-                        sharpEnabled: prefs.sharpEnabled,
-                        onSharp: ref
-                            .read(cameraPreferencesProvider.notifier)
-                            .toggleSharp,
+                        lastPhotoPath: _lastPhotoPath,
+                        onLastPhoto: _openLastPhoto,
                         counting: _countdown != null,
                         onShutter: _onShutterPressed,
                         onSwitch: _switchCamera,
@@ -1413,9 +1468,9 @@ class _BottomControls extends StatelessWidget {
     required this.capturing,
     required this.enabled,
     required this.canSwitch,
-    required this.sharpEnabled,
+    required this.lastPhotoPath,
     required this.counting,
-    required this.onSharp,
+    required this.onLastPhoto,
     required this.onShutter,
     required this.onSwitch,
   });
@@ -1423,63 +1478,58 @@ class _BottomControls extends StatelessWidget {
   final bool capturing;
   final bool enabled;
   final bool canSwitch;
-  final bool sharpEnabled;
+
+  /// Última foto tirada (null antes da primeira).
+  final String? lastPhotoPath;
 
   /// Contagem do temporizador em andamento (o botão vira "cancelar").
   final bool counting;
-  final VoidCallback onSharp;
+  final VoidCallback onLastPhoto;
   final VoidCallback onShutter;
   final VoidCallback onSwitch;
 
   @override
   Widget build(BuildContext context) {
-    final sharpColor = sharpEnabled ? const Color(0xFFFFC83D) : Colors.white70;
+    final last = lastPhotoPath;
     return Row(
       mainAxisAlignment: MainAxisAlignment.spaceEvenly,
       children: [
-        // "Nítido": clareza + nitidez nativas, ligado por padrão.
-        Semantics(
-          button: true,
-          toggled: sharpEnabled,
-          label: sharpEnabled ? 'Modo nítido ligado' : 'Modo nítido desligado',
-          child: GestureDetector(
-            onTap: onSharp,
-            child: SizedBox(
-              width: 72,
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  Container(
-                    width: 52,
-                    height: 52,
-                    decoration: BoxDecoration(
-                      shape: BoxShape.circle,
-                      color: Colors.black.withValues(alpha: 0.38),
-                      border: Border.all(color: sharpColor, width: 2),
-                    ),
-                    child: Icon(
-                      Icons.auto_fix_high_rounded,
-                      color: sharpColor,
-                      size: 26,
-                    ),
-                  ),
-                  const SizedBox(height: 4),
-                  ExcludeSemantics(
-                    child: Text(
-                      'Nítido',
-                      style: BrandVisual.text(
-                        size: 13,
-                        weight: FontWeight.w800,
-                        color: sharpColor,
-                      ).copyWith(
-                        shadows: const [
-                          Shadow(color: Colors.black, blurRadius: 6),
-                        ],
+        // Miniatura da última foto, como na câmera do iPhone.
+        SizedBox(
+          width: 72,
+          height: 64,
+          child: Center(
+            child: AnimatedSwitcher(
+              duration: const Duration(milliseconds: 280),
+              transitionBuilder: (child, anim) =>
+                  ScaleTransition(scale: anim, child: child),
+              child: last == null
+                  ? const SizedBox(width: 56, height: 56)
+                  : Semantics(
+                      key: ValueKey(last),
+                      button: true,
+                      label: 'Ver a última foto',
+                      child: GestureDetector(
+                        onTap: onLastPhoto,
+                        child: Container(
+                          width: 56,
+                          height: 56,
+                          decoration: BoxDecoration(
+                            borderRadius: BorderRadius.circular(10),
+                            border: Border.all(color: Colors.white, width: 2),
+                            color: Colors.black,
+                          ),
+                          clipBehavior: Clip.antiAlias,
+                          child: Image.file(
+                            File(last),
+                            fit: BoxFit.cover,
+                            cacheWidth: 168,
+                            gaplessPlayback: true,
+                            excludeFromSemantics: true,
+                          ),
+                        ),
                       ),
                     ),
-                  ),
-                ],
-              ),
             ),
           ),
         ),
@@ -1561,6 +1611,7 @@ class _ToolRail extends StatelessWidget {
     required this.onPortrait,
     required this.onBeauty,
     required this.onMakeup,
+    required this.onSharp,
   });
 
   final CameraPreferences prefs;
@@ -1570,6 +1621,7 @@ class _ToolRail extends StatelessWidget {
   final VoidCallback onPortrait;
   final VoidCallback onBeauty;
   final VoidCallback onMakeup;
+  final VoidCallback onSharp;
 
   @override
   Widget build(BuildContext context) {
@@ -1636,6 +1688,16 @@ class _ToolRail extends StatelessWidget {
                 ? 'Maquiagem ligada. Toque para desligar.'
                 : 'Maquiagem desligada. Toque para ligar.',
             onTap: onMakeup,
+          ),
+          // "Nítido": clareza + nitidez nativas, ligado por padrão.
+          _RailButton(
+            icon: Icons.auto_fix_high_rounded,
+            label: 'Nítido',
+            on: prefs.sharpEnabled,
+            semantics: prefs.sharpEnabled
+                ? 'Modo nítido ligado. Toque para desligar.'
+                : 'Modo nítido desligado. Toque para ligar.',
+            onTap: onSharp,
           ),
         ],
       ),
