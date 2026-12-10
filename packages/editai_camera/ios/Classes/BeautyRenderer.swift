@@ -157,7 +157,9 @@ enum BeautyRenderer {
   private static func smoothSkin(
     _ image: CIImage, face: FaceGeometry, region: CGRect, amount: Double
   ) -> CIImage {
-    let a = CGFloat(max(0, min(1, amount)))
+    // 0–1 é o normal; até 1.6 no topo da barrinha (mais forte).
+    let a = CGFloat(max(0, min(1.6, amount)))
+    let extra = max(0, a - 1)
     let w = face.width
     let base = image.cropped(to: region).clampedToExtent()
 
@@ -166,7 +168,7 @@ enum BeautyRenderer {
     let coarse = base.applyingGaussianBlur(sigma: Double(max(3, w * 0.022)))
 
     // smooth = imagem + k·(coarse − fine)  (canal alfa fica em 1)
-    let k = 1.0 * a
+    let k = min(a, 1.2)
     let plusCoarse = scaled(coarse, k).applyingFilter(
       "CIAdditionCompositing", parameters: [kCIInputBackgroundImageKey: base])
     var smooth = scaled(fine, k).applyingFilter(
@@ -174,9 +176,9 @@ enum BeautyRenderer {
     // Uniformiza um pouco o tom e dá um leve brilho de pele saudável.
     smooth = smooth.applyingFilter(
       "CIDissolveTransition",
-      parameters: [kCIInputTargetImageKey: coarse, kCIInputTimeKey: 0.12 * a])
+      parameters: [kCIInputTargetImageKey: coarse, kCIInputTimeKey: 0.12 * min(a, 1) + 0.25 * extra])
     smooth = smooth.applyingFilter(
-      "CIExposureAdjust", parameters: [kCIInputEVKey: 0.12 * a])
+      "CIExposureAdjust", parameters: [kCIInputEVKey: 0.12 * min(a, 1.3)])
 
     let mask = skinMask(face: face, region: region)
     return smooth.cropped(to: region).applyingFilter(
@@ -187,7 +189,7 @@ enum BeautyRenderer {
   private static func makeup(
     _ image: CIImage, face: FaceGeometry, region: CGRect, amount: Double, lipColor: CIColor
   ) -> CIImage {
-    let a = CGFloat(max(0, min(1, amount)))
+    let a = CGFloat(max(0, min(1.6, amount)))
     let w = face.width
     var out = image
 

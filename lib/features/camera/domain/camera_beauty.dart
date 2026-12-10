@@ -31,16 +31,26 @@ enum CameraBeauty {
   CameraBeauty get toggledMakeup => of(skin: hasSkin, makeup: !hasMakeup);
 
   /// Quanto de pele lisa (0–1) para a intensidade da barrinha.
-  double smoothFor(double intensity) => hasSkin ? clampIntensity(intensity) : 0;
+  double smoothFor(double intensity) => hasSkin ? strengthFor(intensity) : 0;
 
   /// Quanto de maquiagem (0–1) para a intensidade da barrinha.
   double makeupFor(double intensity) =>
-      hasMakeup ? clampIntensity(intensity) : 0;
+      hasMakeup ? strengthFor(intensity) : 0;
 
   static const double minIntensity = 0.15;
   static const double defaultIntensity = 0.5;
 
   static double clampIntensity(double v) => v.clamp(minIntensity, 1.0);
+
+  /// Força enviada ao nativo. Até o meio da barrinha é igual à posição;
+  /// da metade para cima cresce mais rápido, chegando a [maxStrength] no fim.
+  static const double maxStrength = 1.6;
+  static double strengthFor(double intensity) {
+    final v = clampIntensity(intensity);
+    if (v <= 0.5) return v;
+    final t = (v - 0.5) / 0.5;
+    return v + (maxStrength - 1) * t * t;
+  }
 
   static CameraBeauty fromIndex(int? i) =>
       (i != null && i >= 0 && i < values.length) ? values[i] : CameraBeauty.off;

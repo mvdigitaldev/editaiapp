@@ -1095,7 +1095,9 @@ class _CameraPageState extends ConsumerState<CameraPage>
                     if (_beautyPanel && prefs.beauty.isOn)
                       Positioned(
                         left: 10,
-                        right: 10,
+                        // Deixa livre a barra de botões da direita, para dar
+                        // para desligar Beleza/Maquiagem com o painel aberto.
+                        right: 76,
                         bottom: 168,
                         child: _BeautyPanel(
                           prefs: prefs,
@@ -1516,7 +1518,7 @@ class _ToolRail extends StatelessWidget {
     return Container(
       padding: const EdgeInsets.symmetric(vertical: 6, horizontal: 2),
       decoration: BoxDecoration(
-        color: Colors.black.withValues(alpha: 0.38),
+        color: Colors.black.withValues(alpha: 0.16),
         borderRadius: BorderRadius.circular(30),
       ),
       child: Column(

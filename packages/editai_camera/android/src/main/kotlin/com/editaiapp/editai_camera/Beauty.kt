@@ -124,7 +124,8 @@ object Beauty {
             blurred(crop, max(1f, faceW * 0.006f)).also { it.getPixels(fine, 0, rw, 0, 0, rw, rh); it.recycle() }
             blurred(crop, max(4f, faceW * 0.04f)).also { it.getPixels(coarse, 0, rw, 0, 0, rw, rh); it.recycle() }
             val mask = drawMask(region, rw, rh, max(2f, faceW * 0.03f)) { c, p -> skinShape(c, p, face, faceW) }
-            val k = s.smooth.coerceIn(0f, 1f)
+            // 0–1 é o normal; até 1.6 no topo da barrinha (mais forte).
+            val k = s.smooth.coerceIn(0f, 1.6f)
             for (i in px.indices) {
                 val m = (mask[i] and 0xFF) / 255f
                 if (m <= 0f) continue
@@ -137,7 +138,7 @@ object Beauty {
         }
 
         if (s.makeup > 0.01f && face.outerLips.size >= 6) {
-            val a = s.makeup.coerceIn(0f, 1f)
+            val a = s.makeup.coerceIn(0f, 1.6f)
             val mask = drawMask(region, rw, rh, max(1f, faceW * 0.006f)) { c, p ->
                 p.color = Color.WHITE
                 c.drawPath(polygon(face.outerLips, 1.04f), p)
@@ -163,9 +164,10 @@ object Beauty {
 
     /** v + k·(grosso − fino) dentro da pele, + leve uniformização e brilho. */
     private fun smoothCh(v: Int, fine: Int, coarse: Int, k: Float, m: Float): Int {
-        var out = v + k * (coarse - fine)
-        out += (coarse - out) * 0.12f * k
-        out *= 1f + 0.08f * k
+        val extra = max(0f, k - 1f)
+        var out = v + min(k, 1.2f) * (coarse - fine)
+        out += (coarse - out) * (0.12f * min(k, 1f) + 0.25f * extra)
+        out *= 1f + 0.08f * min(k, 1.3f)
         return (v + (out - v) * m).roundToInt().coerceIn(0, 255)
     }
 
@@ -207,7 +209,7 @@ object Beauty {
             val cx = e.x + (mouth.x - e.x) * 0.15f + side * faceW * 0.07f - region.left
             val cy = e.y + (mouth.y - e.y) * 0.5f - region.top
             val radius = faceW * 0.16f
-            val alpha = (0.22f * amount.coerceIn(0f, 1f) * 255).roundToInt()
+            val alpha = (0.22f * amount.coerceIn(0f, 1.6f) * 255).roundToInt()
             val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
                 shader = android.graphics.RadialGradient(
                     cx, cy, radius,
