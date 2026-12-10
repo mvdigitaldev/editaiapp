@@ -1,14 +1,13 @@
 import '../../editor/filter_presets/filter_preset.dart';
+import 'camera_filter_def.dart';
 
-/// Filtros simples da câmera, com nomes fáceis para o público do Editaí.
-///
-/// Depois deles vêm os presets do app (Natural, Glam, Cinema…) e os filtros
-/// que o próprio usuário criou ou instalou no marketplace.
+/// Filtros da câmera: o Fabiano cria no editor de filtros (admin) e eles
+/// aparecem para todos os alunos.
 const String cameraOriginalFilterId = 'camera_original';
 
-/// "Flash retrô": o visual das câmeras antigas com flash sempre disparando
-/// (rosto bem iluminado, fundo escuro, cor quente e contraste forte).
-/// Com ele escolhido, a câmera liga o flash sozinha.
+/// "Flash retrô" (saiu da lista em dez/2026, quando os filtros passaram a
+/// ser os do Fabiano). O suporte a flash forçado e acabamento de filme
+/// continua no código caso volte como opção de filtro.
 const String cameraFlashRetroFilterId = 'camera_flash_retro';
 
 /// O filtro precisa do flash ligado para dar o efeito.
@@ -19,65 +18,18 @@ bool filterForcesFlash(FilterPreset? f) => f?.id == cameraFlashRetroFilterId;
 double filterFilmLook(FilterPreset? f) =>
     f?.id == cameraFlashRetroFilterId ? 1 : 0;
 
-const List<FilterPreset> cameraBasicFilters = [
-  FilterPreset(id: cameraOriginalFilterId, name: 'Original', isBundled: true),
-  FilterPreset(
-    id: cameraFlashRetroFilterId,
-    name: 'Flash retrô',
-    isBundled: true,
-    // Foto de flash de câmera antiga: rosto claro mas com cor (não estoura),
-    // fundo escuro, tom quente de filme, pretos levemente lavados. O flash
-    // já clareia a pessoa, então aqui a exposição desce um pouco. A curva
-    // que segura os brancos e o grão entram só na foto ([filmLook]).
-    tune: FilterTuneParams(
-      exposure: -0.12,
-      contrast: 0.12,
-      temperature: 0.05,
-      tint: 0.12,
-      saturation: 0.06,
-      blacks: -0.03,
-      vignette: 0.38,
-    ),
-  ),
-  FilterPreset(
-    id: 'camera_quente',
-    name: 'Quente',
-    isBundled: true,
-    tune: FilterTuneParams(temperature: 0.35, saturation: 0.08, contrast: 0.05),
-  ),
-  FilterPreset(
-    id: 'camera_frio',
-    name: 'Frio',
-    isBundled: true,
-    tune: FilterTuneParams(temperature: -0.35, contrast: 0.05),
-  ),
-  FilterPreset(
-    id: 'camera_vivo',
-    name: 'Cores vivas',
-    isBundled: true,
-    tune: FilterTuneParams(vibrance: 0.35, saturation: 0.15, contrast: 0.1),
-  ),
-  FilterPreset(
-    id: 'camera_pb',
-    name: 'Preto e branco',
-    isBundled: true,
-    tune: FilterTuneParams(saturation: -1, contrast: 0.15),
-  ),
-  FilterPreset(
-    id: 'camera_suave',
-    name: 'Suave',
-    isBundled: true,
-    tune: FilterTuneParams(fade: 0.12, contrast: -0.08, brightness: 0.04),
-  ),
-];
+/// "Original" (sem filtro) — sempre o primeiro da lista.
+const FilterPreset cameraOriginalFilter =
+    FilterPreset(id: cameraOriginalFilterId, name: 'Original', isBundled: true);
 
-/// Junta os filtros básicos com os presets do app, sem repetir.
-List<FilterPreset> buildCameraFilterList(List<FilterPreset> appPresets) {
-  final seen = <String>{};
+/// Lista da câmera: "Original" + os filtros do Fabiano (tabela
+/// `camera_filters`), na ordem que ele definiu.
+List<FilterPreset> buildCameraFilterList(List<CameraFilterDef> defs) {
+  final seen = <String>{cameraOriginalFilterId};
   return [
-    for (final p in [...cameraBasicFilters, ...appPresets])
-      if (p.id == cameraOriginalFilterId || p.hasAdvancedGrade)
-        if (seen.add(p.id)) p,
+    cameraOriginalFilter,
+    for (final d in defs)
+      if (d.active && seen.add(d.id)) d.toPreset(),
   ];
 }
 

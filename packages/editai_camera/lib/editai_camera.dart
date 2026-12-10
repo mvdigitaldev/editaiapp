@@ -309,6 +309,7 @@ class EditaiCamera {
     double vignette = 0,
     double cropAspect = 0,
     double filmLook = 0,
+    List<double>? editaiGrade,
   }) async {
     final m = await _invoke<Map>('takePicture', {
       'deviceRotation': deviceRotation,
@@ -318,6 +319,9 @@ class EditaiCamera {
       'vignette': vignette.clamp(0.0, 1.0),
       if (cropAspect > 0 && cropAspect < 1) 'cropAspect': cropAspect,
       if (filmLook > 0) 'filmLook': filmLook.clamp(0.0, 1.0),
+      // "Filtro Editaí" (44 valores, ordem fixa definida no app).
+      if (editaiGrade != null && editaiGrade.length == 44)
+        'editaiGrade': editaiGrade,
     });
     if (m == null) throw EditaiCameraException('capture_failed');
     final a = m['aesthetics'];

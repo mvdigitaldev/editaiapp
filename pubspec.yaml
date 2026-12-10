@@ -101,6 +101,7 @@ flutter:
     - lib/features/editor/beauty_engine/shaders/face_mesh_piecewise.frag
     - lib/features/editor/beauty_engine/shaders/face_warp_inpaint.frag
     - lib/features/editor/beauty_engine/shaders/makeup_blend.frag
+    - lib/features/camera/shaders/editai_grade.frag
   assets:
     - assets/animations/
     - assets/filters/lut/

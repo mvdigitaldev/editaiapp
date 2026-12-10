@@ -210,6 +210,10 @@ class EditaiCameraPlugin :
                             ?.toFloatArray(),
                         (call.argument<Double>("vignette") ?: 0.0).toFloat(),
                         (call.argument<Double>("filmLook") ?: 0.0).toFloat(),
+                        call.argument<List<Double>>("editaiGrade")
+                            ?.takeIf { it.size == 44 }
+                            ?.map { it.toFloat() }
+                            ?.toFloatArray(),
                     ),
                     (call.argument<Double>("cropAspect") ?: 0.0).toFloat(),
                 ) { info, code, message ->

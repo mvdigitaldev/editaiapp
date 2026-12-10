@@ -571,6 +571,20 @@ class ProfilePage extends ConsumerWidget {
                                 Navigator.of(context).pushNamed('/admin/usage');
                               },
                             ),
+                            Divider(
+                              height: 1,
+                              color: isDark
+                                  ? AppColors.borderDark
+                                  : AppColors.border,
+                            ),
+                            _ProfileOption(
+                              icon: Icons.auto_fix_high_rounded,
+                              label: 'Filtros da câmera',
+                              onTap: () {
+                                Navigator.of(context)
+                                    .pushNamed('/admin/camera-filters');
+                              },
+                            ),
                           ],
                           Divider(
                             height: 1,

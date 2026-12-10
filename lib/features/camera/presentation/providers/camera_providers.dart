@@ -3,8 +3,9 @@ import 'package:shared_preferences/shared_preferences.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 
 import '../../../editor/filter_presets/filter_preset.dart';
-import '../../../editor/filter_presets/filter_presets_provider.dart';
+import '../../data/camera_filters_datasource.dart';
 import '../../data/camera_tips_datasource.dart';
+import '../../domain/camera_filter_def.dart';
 import '../../domain/camera_filters.dart';
 import '../../domain/camera_modes.dart';
 import '../../domain/camera_beauty.dart';
@@ -19,15 +20,21 @@ final cameraTipsProvider =
   return ref.watch(cameraTipsDataSourceProvider).fetchTips();
 });
 
-/// Filtros básicos da câmera + presets do app + filtros do usuário.
+final cameraFiltersDataSourceProvider = Provider<CameraFiltersDataSource>(
+  (ref) => CameraFiltersDataSource(Supabase.instance.client),
+);
+
+/// Filtros da câmera: "Original" + os filtros do Fabiano (tabela
+/// `camera_filters`, criados no editor de filtros do admin).
 final cameraFiltersProvider = FutureProvider<List<FilterPreset>>((ref) async {
-  List<FilterPreset> appPresets;
-  try {
-    appPresets = await ref.watch(filterPresetsProvider.future);
-  } catch (_) {
-    appPresets = const [];
-  }
-  return buildCameraFilterList(appPresets);
+  final defs = await ref.watch(cameraFiltersDataSourceProvider).fetchActive();
+  return buildCameraFilterList(defs);
+});
+
+/// Todos os filtros (inclusive escondidos), para o editor do admin.
+final adminCameraFiltersProvider =
+    FutureProvider.autoDispose<List<CameraFilterDef>>((ref) {
+  return ref.watch(cameraFiltersDataSourceProvider).fetchAllForAdmin();
 });
 
 /// Preferências da câmera, guardadas no aparelho.
@@ -136,7 +143,8 @@ class CameraPreferencesNotifier extends StateNotifier<CameraPreferences> {
         voiceEnabled: prefs.getBool(_voiceKey) ?? true,
         gridEnabled: prefs.getBool(_gridKey) ?? true,
         sharpEnabled: prefs.getBool(_sharpKey) ?? true,
-        maxResolution: prefs.getBool(_maxResKey) ?? true,
+        // Sempre na qualidade máxima (a opção saiu do menu).
+        maxResolution: true,
         beauty: CameraBeauty.fromIndex(prefs.getInt(_beautyKey)),
         beautyIntensity: CameraBeauty.clampIntensity(
           prefs.getDouble(_intensityKey) ?? CameraBeauty.defaultIntensity,

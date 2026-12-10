@@ -152,6 +152,10 @@ class FilterPreset {
   final FilterTuneParams tune;
   final bool isBundled;
 
+  /// Filtro da câmera criado no editor do Editaí (valores do
+  /// `EditaiGrade`, por nome). Quando existe, vale no lugar de [tune].
+  final Map<String, double>? gradeParams;
+
   const FilterPreset({
     required this.id,
     required this.name,
@@ -159,6 +163,7 @@ class FilterPreset {
     this.lutIntensity = 1,
     this.tune = const FilterTuneParams(),
     this.isBundled = false,
+    this.gradeParams,
   });
 
   bool get hasLut => lutAssetPath != null && lutAssetPath!.isNotEmpty;

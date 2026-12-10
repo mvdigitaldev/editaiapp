@@ -1,7 +1,9 @@
 import 'package:flutter/material.dart';
 
+import '../../domain/camera_filter_def.dart';
+import 'editai_grade_view.dart';
+
 import '../../../../core/theme/brand_visual.dart';
-import '../../../editor/filter_presets/filter_grade_engine.dart';
 import '../../../editor/filter_presets/filter_preset.dart';
 
 /// Faixa baixa de filtros: miniatura real do efeito (mesma foto de exemplo,
@@ -14,6 +16,7 @@ class CameraFilterCarousel extends StatefulWidget {
     required this.onSelected,
     this.favoriteIds = const {},
     this.onLongPress,
+    this.onCreate,
   });
 
   final List<FilterPreset> filters;
@@ -21,6 +24,9 @@ class CameraFilterCarousel extends StatefulWidget {
   final ValueChanged<int> onSelected;
   final Set<String> favoriteIds;
   final ValueChanged<int>? onLongPress;
+
+  /// Admin: botão "+ Criar" no fim da lista (abre o estúdio de filtros).
+  final VoidCallback? onCreate;
 
   @override
   State<CameraFilterCarousel> createState() => _CameraFilterCarouselState();
@@ -64,9 +70,49 @@ class _CameraFilterCarouselState extends State<CameraFilterCarousel> {
         controller: _scroll,
         scrollDirection: Axis.horizontal,
         padding: const EdgeInsets.symmetric(horizontal: 16),
-        itemCount: widget.filters.length,
+        itemCount: widget.filters.length + (widget.onCreate == null ? 0 : 1),
         separatorBuilder: (_, __) => const SizedBox(width: 8),
         itemBuilder: (context, i) {
+          if (i == widget.filters.length) {
+            return Semantics(
+              button: true,
+              label: 'Criar filtro',
+              child: GestureDetector(
+                onTap: widget.onCreate,
+                child: SizedBox(
+                  width: _itemWidth,
+                  child: Column(
+                    children: [
+                      Container(
+                        width: _itemWidth,
+                        height: 42,
+                        decoration: BoxDecoration(
+                          borderRadius: BorderRadius.circular(10),
+                          border: Border.all(
+                            color: const Color(0xFFFFC83D),
+                            width: 1.5,
+                          ),
+                        ),
+                        child: const Icon(Icons.add_rounded,
+                            color: Color(0xFFFFC83D), size: 26),
+                      ),
+                      const SizedBox(height: 4),
+                      ExcludeSemantics(
+                        child: Text(
+                          'Criar',
+                          style: BrandVisual.text(
+                            size: 13,
+                            weight: FontWeight.w700,
+                            color: const Color(0xFFFFC83D),
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+            );
+          }
           final filter = widget.filters[i];
           final selected = i == widget.selectedIndex;
           final favorite = widget.favoriteIds.contains(filter.id);
@@ -102,10 +148,8 @@ class _CameraFilterCarouselState extends State<CameraFilterCarousel> {
                       ),
                       child: ClipRRect(
                         borderRadius: BorderRadius.circular(8),
-                        child: ColorFiltered(
-                          colorFilter: ColorFilter.matrix(
-                            filterTuneToMergedColorMatrix(filter.tune),
-                          ),
+                        child: EditaiGradeView(
+                          grade: gradeOfPreset(filter),
                           child: Stack(
                             fit: StackFit.expand,
                             children: [

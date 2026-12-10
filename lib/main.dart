@@ -63,6 +63,7 @@ import 'features/models/presentation/pages/edit_model_guided_page.dart';
 import 'features/models/presentation/pages/models_by_category_page.dart';
 import 'features/models/presentation/pages/admin_categoria_form_page.dart';
 import 'features/models/presentation/pages/admin_modelo_form_page.dart';
+import 'features/camera/presentation/pages/filter_studio_page.dart';
 import 'features/admin/presentation/pages/admin_usage_page.dart';
 import 'features/support/presentation/pages/admin_support_ticket_list_page.dart';
 import 'features/support/presentation/pages/support_ticket_detail_page.dart';
@@ -284,6 +285,7 @@ class MyApp extends ConsumerWidget {
         '/admin/support-tickets': (context) =>
             const AdminSupportTicketListPage(),
         '/admin/usage': (context) => const AdminUsagePage(),
+        '/admin/camera-filters': (context) => const FilterStudioPage(),
         '/support-ticket': (context) {
           final args = ModalRoute.of(context)!.settings.arguments;
           String ticketId = '';

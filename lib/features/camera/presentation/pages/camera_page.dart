@@ -16,10 +16,12 @@ import '../../../../core/theme/brand_visual.dart';
 import '../../../editor/filter_presets/filter_grade_engine.dart';
 import '../../../editor/filter_presets/filter_grade_provider.dart';
 import '../../../editor/filter_presets/filter_preset.dart';
+import '../../../auth/presentation/providers/auth_provider.dart';
 import '../../domain/camera_beauty.dart';
 import '../../domain/camera_filters.dart';
 import '../../domain/camera_modes.dart';
 import '../../domain/camera_tip.dart';
+import '../../domain/camera_filter_def.dart';
 import '../../domain/fabiano_voice.dart';
 import '../../domain/photo_tip_library.dart';
 import '../../domain/scene_kind.dart';
@@ -27,6 +29,7 @@ import '../../domain/scene_signals.dart';
 import '../../domain/tip_engine.dart';
 import '../../domain/tip_log.dart';
 import '../providers/camera_providers.dart';
+import '../widgets/editai_grade_view.dart';
 import '../widgets/camera_filter_carousel.dart';
 import '../widgets/camera_overlays.dart';
 import '../widgets/camera_tip_card.dart';
@@ -741,15 +744,6 @@ class _CameraPageState extends ConsumerState<CameraPage>
     await _open();
   }
 
-  Future<void> _reopenWithNewQuality() async {
-    setState(() {
-      _preview = null;
-      _status = _CameraStatus.loading;
-    });
-    await EditaiCamera.close();
-    await _open();
-  }
-
   Future<void> _capture(List<FilterPreset> filters) async {
     if (_preview == null || _capturing) return;
     final prefs = ref.read(cameraPreferencesProvider);
@@ -772,7 +766,11 @@ class _CameraPageState extends ConsumerState<CameraPage>
       // filtros com LUT ainda passam pelo motor de filtros do editor.
       final filter = filters.isEmpty ? null : filters[_filterIndex];
       final tune = filter?.tune ?? const FilterTuneParams();
-      final nativeColor = filter != null && !filter.hasLut && !tune.isEmpty;
+      final grade = gradeOfPreset(filter);
+      final nativeColor = filter != null &&
+          filter.gradeParams == null &&
+          !filter.hasLut &&
+          !tune.isEmpty;
       final EditaiPhoto photo;
       try {
         photo = await EditaiCamera.takePicture(
@@ -782,6 +780,8 @@ class _CameraPageState extends ConsumerState<CameraPage>
           vignette: tune.vignette,
           cropAspect: _photoAspect,
           filmLook: filterFilmLook(filter),
+          // Filtro do Fabiano: a mesma conta da prévia, no nativo.
+          editaiGrade: grade.isIdentity ? null : grade.packed,
         );
       } finally {
         if (screenFlash && mounted) setState(() => _screenFlash = false);
@@ -874,7 +874,6 @@ class _CameraPageState extends ConsumerState<CameraPage>
                 onTipsLongPress: () => setState(() => _debug = !_debug),
                 onClose: () => Navigator.of(context).maybePop(),
                 onFlash: _toggleFlash,
-                onQualityChanged: _reopenWithNewQuality,
               ),
               Expanded(child: _buildPreviewArea(filters, prefs)),
               const SizedBox(height: 8),
@@ -884,6 +883,9 @@ class _CameraPageState extends ConsumerState<CameraPage>
                 favoriteIds: prefs.favoriteFilters.toSet(),
                 onSelected: (i) => _selectFilter(i, filters),
                 onLongPress: (i) => _toggleFavorite(i, filters),
+                onCreate: (ref.watch(authStateProvider).user?.isAdmin ?? false)
+                    ? _openFilterStudio
+                    : null,
               ),
               const SizedBox(height: 6),
             ],
@@ -898,6 +900,19 @@ class _CameraPageState extends ConsumerState<CameraPage>
         const Positioned.fill(child: ColoredBox(color: Colors.white)),
       ],
     );
+  }
+
+  /// Admin: fecha a câmera, abre o estúdio de filtros e volta.
+  Future<void> _openFilterStudio() async {
+    setState(() {
+      _preview = null;
+      _status = _CameraStatus.loading;
+    });
+    await EditaiCamera.close().catchError((_) {});
+    if (!mounted) return;
+    await Navigator.of(context).pushNamed('/admin/camera-filters');
+    ref.invalidate(cameraFiltersProvider);
+    if (mounted) await _open();
   }
 
   /// Segurar no filtro: favorita (vai para o começo da fila) ou desfavorita.
@@ -983,16 +998,16 @@ class _CameraPageState extends ConsumerState<CameraPage>
                 child: Stack(
                   fit: StackFit.expand,
                   children: [
-                    ColorFiltered(
-                      colorFilter: ColorFilter.matrix(
-                        filterTuneToMergedColorMatrix(
-                          filter?.tune ?? const FilterTuneParams(),
-                        ),
-                      ),
-                      child: _CoverPreview(preview: preview),
+                    EditaiGradeView(
+                      grade: gradeOfPreset(filter),
+                      child: ClipRect(child: _CoverPreview(preview: preview)),
                     ),
-                    if ((filter?.tune.vignette ?? 0) > 0)
-                      _VignetteOverlay(strength: filter!.tune.vignette),
+                    // Sem shader (Android), a vinheta vem por cima.
+                    if (!EditaiGradeShader.supported &&
+                        gradeOfPreset(filter)['vignette'] > 0)
+                      _VignetteOverlay(
+                        strength: gradeOfPreset(filter)['vignette'],
+                      ),
                     if (prefs.gridEnabled) const ThirdsGrid(),
                     LevelIndicator(
                       tiltDegrees: tilt,
@@ -1204,7 +1219,6 @@ class _TopBar extends ConsumerWidget {
     required this.onTipsLongPress,
     required this.onClose,
     required this.onFlash,
-    required this.onQualityChanged,
   });
 
   final EditaiFlashMode flash;
@@ -1216,7 +1230,6 @@ class _TopBar extends ConsumerWidget {
   final VoidCallback onTipsLongPress;
   final VoidCallback onClose;
   final VoidCallback onFlash;
-  final VoidCallback onQualityChanged;
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
@@ -1318,21 +1331,12 @@ class _TopBar extends ConsumerWidget {
             icon: const Icon(Icons.more_vert_rounded, color: Colors.white),
             onSelected: (v) {
               if (v == 'grid') notifier.toggleGrid();
-              if (v == 'maxres') {
-                notifier.toggleMaxResolution();
-                onQualityChanged();
-              }
             },
             itemBuilder: (_) => [
               CheckedPopupMenuItem(
                 value: 'grid',
                 checked: prefs.gridEnabled,
                 child: const Text('Mostrar grade'),
-              ),
-              CheckedPopupMenuItem(
-                value: 'maxres',
-                checked: prefs.maxResolution,
-                child: const Text('Qualidade máxima (arquivos maiores)'),
               ),
             ],
           ),

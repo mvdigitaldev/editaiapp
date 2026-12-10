@@ -146,8 +146,10 @@ public class EditaiCameraPlugin: NSObject, FlutterPlugin, FlutterStreamHandler {
     let matrix = (args["colorMatrix"] as? [NSNumber])?.map { $0.doubleValue } ?? []
     let vignette = (args["vignette"] as? NSNumber)?.doubleValue ?? 0
     let film = (args["filmLook"] as? NSNumber)?.doubleValue ?? 0
+    let editai = (args["editaiGrade"] as? [NSNumber])?.map { $0.doubleValue } ?? []
     let grade = PhotoGrade(
-      matrix: matrix.count == 20 ? matrix : [], vignette: vignette, film: film)
+      matrix: matrix.count == 20 ? matrix : [], vignette: vignette, film: film,
+      editai: editai.count == 44 ? editai : [])
     return grade.isActive ? grade : nil
   }
 
