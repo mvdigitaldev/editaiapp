@@ -10,7 +10,7 @@ import java.nio.ByteBuffer
 
 /** Brilho (0–255) médio, do centro e da borda a partir do plano Y. */
 object LumaStats {
-    fun compute(buffer: ByteBuffer, width: Int, height: Int, rowStride: Int, pixelStride: Int): Map<String, Any>? {
+    fun compute(buffer: ByteBuffer, width: Int, height: Int, rowStride: Int, pixelStride: Int, rotationDegrees: Int = 0): Map<String, Any>? {
         if (width <= 0 || height <= 0) return null
         val step = maxOf(4, width / 40)
         val cx0 = width * 0.3; val cx1 = width * 0.7
@@ -18,6 +18,9 @@ object LumaStats {
         var total = 0.0; var totalN = 0
         var center = 0.0; var centerN = 0
         var edge = 0.0; var edgeN = 0
+        var bright = 0
+        // Terço de cima da imagem em pé (o sensor costuma estar deitado).
+        var top = 0.0; var topN = 0
         val limit = buffer.limit()
         var y = 0
         while (y < height) {
@@ -27,17 +30,32 @@ object LumaStats {
                 if (i >= limit) break
                 val v = (buffer.get(i).toInt() and 0xFF).toDouble()
                 total += v; totalN++
+                if (v > 235) bright++
                 if (x >= cx0 && x <= cx1 && y >= cy0 && y <= cy1) {
                     center += v; centerN++
                 } else {
                     edge += v; edgeN++
                 }
+                val isTop = when ((rotationDegrees % 360 + 360) % 360) {
+                    90 -> x < width / 3
+                    180 -> y > height * 2 / 3
+                    270 -> x > width * 2 / 3
+                    else -> y < height / 3
+                }
+                if (isTop) { top += v; topN++ }
                 x += step
             }
             y += step
         }
         if (totalN == 0 || centerN == 0 || edgeN == 0) return null
-        return mapOf("mean" to total / totalN, "center" to center / centerN, "edge" to edge / edgeN)
+        val out = mutableMapOf<String, Any>(
+            "mean" to total / totalN,
+            "center" to center / centerN,
+            "edge" to edge / edgeN,
+            "highlights" to bright.toDouble() / totalN,
+        )
+        if (topN > 0) out["top"] = top / topN
+        return out
     }
 }
 

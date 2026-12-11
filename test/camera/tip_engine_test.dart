@@ -186,6 +186,60 @@ void main() {
       expect(e.update(s, at(1300)), CameraTipTrigger.backlit);
     });
 
+    test('contraluz: rosto bem mais escuro que a cena', () {
+      final e = TipEngine();
+      // O celular expôs pela média: centro e borda parecidos, mas o rosto
+      // está escuro e tem janela estourada atrás.
+      const s = SceneSignals(
+        meanLuma: 140,
+        centerLuma: 120,
+        edgeLuma: 150,
+        faces: 1,
+        faceLuma: 60,
+        highlights: 0.1,
+      );
+      expect(e.activeTriggers(s), contains(CameraTipTrigger.backlit));
+    });
+
+    test('contraluz: muita área estourada com o centro escuro', () {
+      final e = TipEngine();
+      const s = SceneSignals(
+        meanLuma: 130,
+        centerLuma: 80,
+        edgeLuma: 140,
+        highlights: 0.2,
+      );
+      expect(e.activeTriggers(s), contains(CameraTipTrigger.backlit));
+    });
+
+    test('rosto bem iluminado com fundo claro não é contraluz', () {
+      final e = TipEngine();
+      const s = SceneSignals(
+        meanLuma: 140,
+        centerLuma: 135,
+        edgeLuma: 145,
+        faces: 1,
+        faceLuma: 130,
+        highlights: 0.03,
+      );
+      expect(e.activeTriggers(s), isNot(contains(CameraTipTrigger.backlit)));
+    });
+
+    test('macro: dica de foto de pertinho no lugar das outras cenas', () {
+      final e = TipEngine();
+      const s = SceneSignals(
+        macro: true,
+        scene: SceneKind.landscape,
+        visualClutter: true,
+        feetCut: true,
+      );
+      final active = e.activeTriggers(s);
+      expect(active, contains(CameraTipTrigger.sceneMacro));
+      expect(active, isNot(contains(CameraTipTrigger.sceneLandscape)));
+      expect(active, isNot(contains(CameraTipTrigger.visualClutter)));
+      expect(active, isNot(contains(CameraTipTrigger.feetCut)));
+    });
+
     test('inclinação muito grande é intencional, sem dica', () {
       final e = TipEngine();
       expect(e.activeTriggers(const SceneSignals(tiltDegrees: 35)), isEmpty);

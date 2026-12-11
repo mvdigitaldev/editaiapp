@@ -159,6 +159,44 @@ class TipEngine {
     _currentShownAt = null;
   }
 
+  /// Contraluz: a luz forte está atrás da pessoa/assunto.
+  ///
+  /// O celular ajusta a exposição sozinho, então só comparar centro × borda
+  /// falhava muito. Sinais usados (qualquer um basta):
+  /// - rosto bem mais escuro que a cena;
+  /// - muita área estourada (janela, céu) com o centro escuro;
+  /// - borda bem mais clara que o centro (o critério antigo, mais solto);
+  /// - parte de cima (céu/janela atrás da cabeça) estourada com rosto na foto.
+  bool isBacklit(SceneSignals s) {
+    final wasOn = _current == CameraTipTrigger.backlit ||
+        _current == CameraTipTrigger.faceDark;
+    // Histerese: depois de aparecer, precisa melhorar um pouco para sumir.
+    final k = wasOn ? 1.12 : 1.0;
+    final mean = s.meanLuma;
+    final center = s.centerLuma;
+    final edge = s.edgeLuma;
+    final highlights = s.highlights ?? 0;
+    final face = s.faceLuma;
+
+    if (face != null && mean != null && s.faces > 0) {
+      final ratio = face / (mean + 1);
+      if (ratio < 0.62 * k && (highlights > 0.04 / k || mean > 110 / k)) {
+        return true;
+      }
+      if (face < 70 * k && highlights > 0.08 / k) return true;
+    }
+    if (center != null && edge != null && edge > 0) {
+      final ratio = center / edge;
+      if (s.isFrontCamera) {
+        if (center < 95 * k && ratio < 0.7 * k) return true;
+      } else {
+        if (edge > 150 / k && ratio < 0.62 * k) return true;
+        if (highlights > 0.12 / k && center < 95 * k) return true;
+      }
+    }
+    return false;
+  }
+
   /// Situações presentes agora (sem tempo mínimo nem cooldown).
   Set<CameraTipTrigger> activeTriggers(SceneSignals s) {
     final result = <CameraTipTrigger>{};
@@ -172,17 +210,12 @@ class TipEngine {
     }
 
     final mean = s.meanLuma;
-    final center = s.centerLuma;
-    final edge = s.edgeLuma;
     if (mean != null && mean < darkLuma) {
       result.add(CameraTipTrigger.tooDark);
-    } else if (center != null && edge != null && edge > 0) {
-      final ratio = center / edge;
-      if (s.isFrontCamera) {
-        if (center < 95 && ratio < 0.7) result.add(CameraTipTrigger.faceDark);
-      } else if (edge > 170 && ratio < 0.55) {
-        result.add(CameraTipTrigger.backlit);
-      }
+    } else if (!s.macro && isBacklit(s)) {
+      result.add(
+        s.isFrontCamera ? CameraTipTrigger.faceDark : CameraTipTrigger.backlit,
+      );
     }
 
     if (s.shakiness > shakyThreshold) result.add(CameraTipTrigger.shaky);
@@ -197,17 +230,24 @@ class TipEngine {
       if (area > limit) result.add(CameraTipTrigger.selfieTooClose);
     }
 
-    if (s.feetCut && !s.isFrontCamera) result.add(CameraTipTrigger.feetCut);
+    // Bem de perto (macro): pés, poluição, horizonte e as aulas das outras
+    // cenas não fazem sentido.
+    final macro = s.macro && !s.isFrontCamera;
+
+    if (s.feetCut && !s.isFrontCamera && !macro) {
+      result.add(CameraTipTrigger.feetCut);
+    }
 
     if (s.zoom >= highZoom) result.add(CameraTipTrigger.zoomHigh);
 
-    if (s.visualClutter) result.add(CameraTipTrigger.visualClutter);
+    if (s.visualClutter && !macro) result.add(CameraTipTrigger.visualClutter);
 
     // Horizonte torto na imagem com o celular reto (ex.: mar inclinado).
     final horizon = s.horizonDegrees?.abs();
     final isOutdoor =
         s.scene == SceneKind.landscape || s.scene == SceneKind.sunset;
     if (isOutdoor &&
+        !macro &&
         horizon != null &&
         horizon > horizonThresholdDegrees &&
         horizon < 20 &&
@@ -215,20 +255,22 @@ class TipEngine {
       result.add(CameraTipTrigger.horizonTilted);
     }
 
-    final lesson = switch (s.scene) {
-      SceneKind.child => CameraTipTrigger.sceneChild,
-      SceneKind.pet => CameraTipTrigger.scenePet,
-      SceneKind.food => CameraTipTrigger.sceneFood,
-      SceneKind.sunset => CameraTipTrigger.sceneSunset,
-      SceneKind.landscape => CameraTipTrigger.sceneLandscape,
-      SceneKind.document => CameraTipTrigger.sceneDocument,
-      SceneKind.flower => CameraTipTrigger.sceneFlower,
-      SceneKind.portrait => CameraTipTrigger.scenePortrait,
-      SceneKind.selfie => CameraTipTrigger.sceneSelfie,
-      SceneKind.building => CameraTipTrigger.sceneBuilding,
-      SceneKind.group => CameraTipTrigger.sceneGroup,
-      null => null,
-    };
+    final lesson = macro
+        ? CameraTipTrigger.sceneMacro
+        : switch (s.scene) {
+            SceneKind.child => CameraTipTrigger.sceneChild,
+            SceneKind.pet => CameraTipTrigger.scenePet,
+            SceneKind.food => CameraTipTrigger.sceneFood,
+            SceneKind.sunset => CameraTipTrigger.sceneSunset,
+            SceneKind.landscape => CameraTipTrigger.sceneLandscape,
+            SceneKind.document => CameraTipTrigger.sceneDocument,
+            SceneKind.flower => CameraTipTrigger.sceneFlower,
+            SceneKind.portrait => CameraTipTrigger.scenePortrait,
+            SceneKind.selfie => CameraTipTrigger.sceneSelfie,
+            SceneKind.building => CameraTipTrigger.sceneBuilding,
+            SceneKind.group => CameraTipTrigger.sceneGroup,
+            null => null,
+          };
     if (lesson != null) result.add(lesson);
 
     if (s.recentShots >= manyShots) result.add(CameraTipTrigger.manyAttempts);

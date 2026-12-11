@@ -38,29 +38,41 @@ final class EditaiCameraSession: NSObject, FlutterTexture,
   private var firstFrameSize: CGSize?
   private let firstFrame = DispatchSemaphore(value: 0)
 
-  private var photoCompletion: Completion?
-  private var pendingClarity: Double = 0
-  private var pendingGrade: PhotoGrade?
-  private var pendingCrop: Double = 0
+  /// Fotos em andamento (várias ao mesmo tempo: a pessoa pode tirar a
+  /// próxima enquanto a anterior ainda está sendo processada).
+  private struct PendingPhoto {
+    let completion: Completion
+    let onCaptured: (() -> Void)?
+    let clarity: Double
+    let grade: PhotoGrade?
+    let crop: Double
+    let beauty: BeautySettings
+    let portrait: Bool
+    let portraitStrength: Double
+    let depth: Bool
+  }
+  private var pendingPhotos: [Int64: PendingPhoto] = [:]
+  private let pendingLock = NSLock()
+  private static let maxInFlight = 4
+  /// Profundidade real (2 câmeras / TrueDepth) ligada para o retrato.
+  private var depthEnabled = false
 
   private lazy var ciContext = CIContext(options: [.cacheIntermediates: false])
 
   // Beleza ao vivo (pele lisa / maquiagem).
   private let beautyLock = NSLock()
   private var beauty = BeautySettings()
-  private var pendingBeauty = BeautySettings()
   private let faceQueue = DispatchQueue(label: "editai.camera.faces", qos: .userInitiated)
   private var faceBusy = false
   private var trackedFaces: [FaceGeometry] = []
   private var facesTime: CFAbsoluteTime = 0
   private var portrait = false
-  private var pendingPortrait = false
-  /// Força do desfoque do retrato (0 = f/16, 1 = f/1.4).
-  private var portraitStrength: Double = 0.5
-  private var pendingPortraitStrength: Double = 0.5
+  /// Força do desfoque do retrato (0 = f/13, 1 = f/1.4).
+  private var portraitStrength: Double = 0
   private let maskQueue = DispatchQueue(label: "editai.camera.portrait", qos: .userInitiated)
   private var maskBusy = false
   private var latestMask: CIImage?
+  private lazy var maskContext = CIContext(options: [.cacheIntermediates: false])
   private var maskTime: CFAbsoluteTime = 0
   private var beautyPool: CVPixelBufferPool?
   private var beautyPoolSize: CGSize = .zero
@@ -144,6 +156,18 @@ final class EditaiCameraSession: NSObject, FlutterTexture,
     if session.canAddOutput(photoOutput) { session.addOutput(photoOutput) }
     photoOutput.maxPhotoQualityPrioritization = .quality
     configurePhotoDimensions(device)
+    // Fotos seguidas sem esperar (como o app Câmera): obturador sem atraso,
+    // próxima foto enquanto a anterior processa e, quando a pessoa toca
+    // rápido várias vezes, o iPhone prioriza a velocidade.
+    if #available(iOS 17.0, *) {
+      if photoOutput.isZeroShutterLagSupported { photoOutput.isZeroShutterLagEnabled = true }
+      if photoOutput.isResponsiveCaptureSupported {
+        photoOutput.isResponsiveCaptureEnabled = true
+        if photoOutput.isFastCapturePrioritizationSupported {
+          photoOutput.isFastCapturePrioritizationEnabled = true
+        }
+      }
+    }
 
     // Preview sempre em retrato; frontal espelhada (como o app Câmera).
     if let connection = videoOutput.connection(with: .video) {
@@ -189,6 +213,8 @@ final class EditaiCameraSession: NSObject, FlutterTexture,
       "hasFlash": device.hasFlash,
       "enhancement": "quality",
       "liveBeauty": true,
+      // Retrato com a profundidade real das câmeras (desfoque da Apple).
+      "nativePortrait": photoOutput.isDepthDataDeliverySupported,
     ]
     if let p = photoDimensions {
       info["photoMegapixels"] = Double(p.width) * Double(p.height) / 1_000_000
@@ -303,10 +329,43 @@ final class EditaiCameraSession: NSObject, FlutterTexture,
 
   func setPortrait(_ on: Bool, strength: Double) {
     beautyLock.lock()
+    let changed = portrait != on
     portrait = on
     portraitStrength = max(0, min(1, strength))
     if !on { latestMask = nil }
     beautyLock.unlock()
+    if changed { setDepthDelivery(on) }
+  }
+
+  /// Liga a profundidade das câmeras só no retrato (fora dele a foto sai
+  /// mais rápido e com a resolução toda).
+  private func setDepthDelivery(_ on: Bool) {
+    sessionQueue.async { [self] in
+      guard photoOutput.isDepthDataDeliverySupported else { return }
+      pendingLock.lock()
+      let busy = !pendingPhotos.isEmpty
+      pendingLock.unlock()
+      // Não muda no meio de uma foto (a configuração reinicia a captura):
+      // tenta de novo logo depois.
+      if busy {
+        sessionQueue.asyncAfter(deadline: .now() + 0.4) { [weak self] in
+          guard let self = self, self.currentPortrait == on else { return }
+          self.setDepthDelivery(on)
+        }
+        return
+      }
+      session.beginConfiguration()
+      photoOutput.isDepthDataDeliveryEnabled = on
+      if photoOutput.isPortraitEffectsMatteDeliverySupported {
+        photoOutput.isPortraitEffectsMatteDeliveryEnabled = on
+      }
+      // Recorte do cabelo (fio a fio) da Apple: sem ele a borda do cabelo
+      // fica "picotada" no desfoque.
+      let hair = photoOutput.availableSemanticSegmentationMatteTypes.filter { $0 == .hair }
+      photoOutput.enabledSemanticSegmentationMatteTypes = on ? hair : []
+      session.commitConfiguration()
+      depthEnabled = on && photoOutput.isDepthDataDeliveryEnabled
+    }
   }
 
   private var currentPortrait: Bool {
@@ -331,10 +390,14 @@ final class EditaiCameraSession: NSObject, FlutterTexture,
 
   func takePicture(
     deviceRotation: Int, clarity: Double, grade: PhotoGrade?, cropAspect: Double = 0,
+    onCaptured: (() -> Void)? = nil,
     completion: @escaping Completion
   ) {
     sessionQueue.async { [self] in
-      guard photoCompletion == nil else {
+      pendingLock.lock()
+      let inFlight = pendingPhotos.count
+      pendingLock.unlock()
+      guard inFlight < Self.maxInFlight else {
         completion(.failure(CameraError(code: "busy", message: "Foto em andamento")))
         return
       }
@@ -360,38 +423,70 @@ final class EditaiCameraSession: NSObject, FlutterTexture,
       if photoOutput.supportedFlashModes.contains(flashMode) {
         settings.flashMode = flashMode
       }
+      let portraitNow = currentPortrait
+      let depth = portraitNow && depthEnabled && photoOutput.isDepthDataDeliveryEnabled
+      if depth {
+        // Profundidade real: o iPhone guarda o mapa de distância na foto.
+        settings.isDepthDataDeliveryEnabled = true
+        settings.embedsDepthDataInPhoto = true
+        if photoOutput.isPortraitEffectsMatteDeliveryEnabled {
+          settings.isPortraitEffectsMatteDeliveryEnabled = true
+          settings.embedsPortraitEffectsMatteInPhoto = true
+        }
+        if !photoOutput.enabledSemanticSegmentationMatteTypes.isEmpty {
+          settings.enabledSemanticSegmentationMatteTypes =
+            photoOutput.enabledSemanticSegmentationMatteTypes
+          settings.embedsSemanticSegmentationMattesInPhoto = true
+        }
+      }
       if #available(iOS 16.0, *) {
-        if let dims = photoDimensions { settings.maxPhotoDimensions = dims }
+        if let dims = depth ? depthPhotoDimensions : photoDimensions {
+          settings.maxPhotoDimensions = dims
+        }
       } else {
         settings.isHighResolutionPhotoEnabled = true
       }
 
-      pendingClarity = clarity
-      pendingGrade = grade
-      pendingCrop = cropAspect
-      pendingBeauty = currentBeauty
-      pendingPortrait = currentPortrait
-      pendingPortraitStrength = currentPortraitStrength
-      photoCompletion = completion
+      let pending = PendingPhoto(
+        completion: completion, onCaptured: onCaptured, clarity: clarity, grade: grade,
+        crop: cropAspect, beauty: currentBeauty, portrait: portraitNow,
+        portraitStrength: currentPortraitStrength, depth: depth)
+      pendingLock.lock()
+      pendingPhotos[settings.uniqueID] = pending
+      pendingLock.unlock()
       photoOutput.capturePhoto(with: settings, delegate: self)
     }
+  }
+
+  /// Tamanho da foto no retrato com profundidade: ~12 MP (o mapa de
+  /// profundidade não acompanha os tamanhos maiores em todos os iPhones).
+  @available(iOS 16.0, *)
+  private var depthPhotoDimensions: CMVideoDimensions? {
+    guard let device = device else { return photoDimensions }
+    let all = device.activeFormat.supportedMaxPhotoDimensions
+    return all.filter { Int64($0.width) * Int64($0.height) <= 12_600_000 }
+      .max { Int64($0.width) * Int64($0.height) < Int64($1.width) * Int64($1.height) }
+      ?? photoDimensions
+  }
+
+  private func takePending(_ id: Int64) -> PendingPhoto? {
+    pendingLock.lock()
+    defer { pendingLock.unlock() }
+    return pendingPhotos.removeValue(forKey: id)
   }
 
   func photoOutput(
     _ output: AVCapturePhotoOutput, didFinishProcessingPhoto photo: AVCapturePhoto,
     error: Error?
   ) {
-    let completion = photoCompletion
-    let clarity = pendingClarity
-    let grade = pendingGrade
-    let crop = pendingCrop
-    let beauty = pendingBeauty
-    let portrait = pendingPortrait
-    let portraitStrength = pendingPortraitStrength
-    photoCompletion = nil
+    guard let pending = takePending(photo.resolvedSettings.uniqueID) else { return }
+    if pending.portrait {
+    }
+    // A foto já foi capturada: a pessoa pode tirar a próxima.
+    pending.onCaptured?()
 
     guard error == nil, let data = photo.fileDataRepresentation() else {
-      completion?(
+      pending.completion(
         .failure(
           CameraError(
             code: "capture_failed", message: error?.localizedDescription ?? "Foto vazia")))
@@ -401,22 +496,35 @@ final class EditaiCameraSession: NSObject, FlutterTexture,
     processQueue.async { [self] in
       do {
         let result = try process(
-          data: data, clarity: clarity, beauty: beauty, portrait: portrait,
-          portraitStrength: portraitStrength, grade: grade,
-          cropAspect: crop)
-        completion?(.success(result))
+          data: data, clarity: pending.clarity, beauty: pending.beauty,
+          portrait: pending.portrait, portraitStrength: pending.portraitStrength,
+          depth: pending.depth, grade: pending.grade, cropAspect: pending.crop)
+        pending.completion(.success(result))
       } catch let e as CameraError {
-        completion?(.failure(e))
+        pending.completion(.failure(e))
       } catch {
-        completion?(.failure(CameraError(code: "capture_failed", message: "\(error)")))
+        pending.completion(.failure(CameraError(code: "capture_failed", message: "\(error)")))
       }
     }
+  }
+
+  /// Foto que falhou antes de chegar ao processamento.
+  func photoOutput(
+    _ output: AVCapturePhotoOutput,
+    didFinishCaptureFor resolvedSettings: AVCaptureResolvedPhotoSettings, error: Error?
+  ) {
+    guard let pending = takePending(resolvedSettings.uniqueID) else { return }
+    pending.onCaptured?()
+    pending.completion(
+      .failure(
+        CameraError(
+          code: "capture_failed", message: error?.localizedDescription ?? "Foto vazia")))
   }
 
   /// Aplica a orientação nos pixels, a nitidez/clareza e salva JPEG 95%.
   private func process(
     data: Data, clarity: Double, beauty: BeautySettings, portrait: Bool,
-    portraitStrength: Double = 0.5, grade: PhotoGrade?,
+    portraitStrength: Double = 0.5, depth: Bool = false, grade: PhotoGrade?,
     cropAspect: Double = 0
   )
     throws
@@ -426,6 +534,16 @@ final class EditaiCameraSession: NSObject, FlutterTexture,
       throw CameraError(code: "capture_failed", message: "Não foi possível ler a foto")
     }
     let iso = Self.iso(of: image)
+    // Retrato com profundidade real: o mesmo desfoque do app Fotos da Apple
+    // (CIDepthBlurEffect), com a abertura escolhida na barrinha.
+    var portraitDone = false
+    if portrait && depth,
+      let blurred = PortraitRenderer.depthBlur(
+        data: data, strength: portraitStrength, context: ciContext, expected: image.extent)
+    {
+      image = blurred
+      portraitDone = true
+    }
     // HDR do iPhone (o brilho extra das luzes na tela XDR): guarda a razão
     // HDR ÷ normal para reaplicar depois dos ajustes. Sem isso a foto fica
     // "apagada" perto da do app Câmera. Retrato e Flash retrô ficam sem HDR.
@@ -444,7 +562,7 @@ final class EditaiCameraSession: NSObject, FlutterTexture,
       image = BeautyRenderer.apply(image, faces: faces, settings: beauty)
     }
     // Modo retrato: fundo desfocado (só se achar uma pessoa).
-    if portrait, let mask = PortraitRenderer.personMask(in: image) {
+    if portrait, !portraitDone, let mask = PortraitRenderer.personMask(in: image) {
       image = PortraitRenderer.apply(image, mask: mask, strength: portraitStrength)
     }
     // Filtro de cor (igual ao preview) por último.
@@ -590,8 +708,9 @@ final class EditaiCameraSession: NSObject, FlutterTexture,
     registry.textureFrameAvailable(textureId)
 
     let now = CFAbsoluteTimeGetCurrent()
-    if now - lastStatsTime > 0.33, let stats = Self.lumaStats(buffer) {
+    if now - lastStatsTime > 0.33, var stats = Self.lumaStats(buffer) {
       lastStatsTime = now
+      stats["macro"] = isMacro() ? 1 : 0
       onStats?(stats)
     }
     sceneAnalyzer.submit(buffer, isFront: isFront)
@@ -628,7 +747,8 @@ final class EditaiCameraSession: NSObject, FlutterTexture,
       beautyLock.unlock()
       if let mask = mask, age < 0.6 {
         result = PortraitRenderer.apply(
-          result, mask: mask, strength: currentPortraitStrength)
+          result, mask: PortraitRenderer.refine(mask: mask, guide: input),
+          strength: currentPortraitStrength)
         changed = true
       }
     }
@@ -651,7 +771,22 @@ final class EditaiCameraSession: NSObject, FlutterTexture,
 
     maskQueue.async { [weak self] in
       guard let self = self else { return }
-      let mask = PortraitRenderer.personMask(in: buffer)
+      var mask = PortraitRenderer.personMask(in: buffer)
+      // Suaviza entre quadros (a borda não fica "tremendo"/formigando).
+      self.beautyLock.lock()
+      let previous = self.latestMask
+      self.beautyLock.unlock()
+      if let m = mask, let p = previous, p.extent == m.extent {
+        let blended = m.applyingFilter(
+          "CIDissolveTransition", parameters: [kCIInputTargetImageKey: p, kCIInputTimeKey: 0.45])
+        // Grava num bitmap pequeno para não acumular a cadeia de filtros.
+        let s = min(1, 360 / max(m.extent.width, m.extent.height))
+        let small = blended.transformed(by: CGAffineTransform(scaleX: s, y: s))
+        if let cg = self.maskContext.createCGImage(small, from: small.extent.integral) {
+          mask = CIImage(cgImage: cg).transformed(by: CGAffineTransform(scaleX: 1 / s, y: 1 / s))
+            .cropped(to: m.extent)
+        }
+      }
       self.beautyLock.lock()
       self.latestMask = mask
       self.maskTime = CFAbsoluteTimeGetCurrent()
@@ -723,6 +858,20 @@ final class EditaiCameraSession: NSObject, FlutterTexture,
     return out
   }
 
+  /// Foto macro: o iPhone trocou sozinho para a ultra-angular (macro
+  /// automático) mesmo no 1×, ou a lente está no foco mais perto que tem.
+  private func isMacro() -> Bool {
+    guard !isFront, let device = device else { return false }
+    if device.isVirtualDevice, let active = device.activePrimaryConstituent {
+      if active.deviceType == .builtInUltraWideCamera && device.videoZoomFactor >= zoomBase * 0.95 {
+        return true
+      }
+      if active.deviceType == .builtInWideAngleCamera { return active.lensPosition <= 0.12 }
+      return false
+    }
+    return device.lensPosition <= 0.12
+  }
+
   /// Brilho médio (0–255) da imagem, do centro (40%×40%) e da borda.
   static func lumaStats(_ buffer: CVPixelBuffer) -> [String: Double]? {
     CVPixelBufferLockBaseAddress(buffer, .readOnly)
@@ -737,6 +886,8 @@ final class EditaiCameraSession: NSObject, FlutterTexture,
     let cy0 = Int(Double(height) * 0.3), cy1 = Int(Double(height) * 0.7)
 
     var total = 0.0, totalN = 0.0, center = 0.0, centerN = 0.0, edge = 0.0, edgeN = 0.0
+    var bright = 0.0, top = 0.0, topN = 0.0
+    let topLimit = height / 3
     var y = 0
     while y < height {
       let row = ptr + y * rowBytes
@@ -746,6 +897,11 @@ final class EditaiCameraSession: NSObject, FlutterTexture,
         let luma = 0.114 * Double(p[0]) + 0.587 * Double(p[1]) + 0.299 * Double(p[2])
         total += luma
         totalN += 1
+        if luma > 235 { bright += 1 }
+        if y < topLimit {
+          top += luma
+          topN += 1
+        }
         if x >= cx0 && x <= cx1 && y >= cy0 && y <= cy1 {
           center += luma
           centerN += 1
@@ -758,6 +914,11 @@ final class EditaiCameraSession: NSObject, FlutterTexture,
       y += step
     }
     guard totalN > 0, centerN > 0, edgeN > 0 else { return nil }
-    return ["mean": total / totalN, "center": center / centerN, "edge": edge / edgeN]
+    var out = [
+      "mean": total / totalN, "center": center / centerN, "edge": edge / edgeN,
+      "highlights": bright / totalN,
+    ]
+    if topN > 0 { out["top"] = top / topN }
+    return out
   }
 }

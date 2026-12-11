@@ -79,6 +79,10 @@ final class SceneAnalyzer {
     payload["faces"] = faceResults.count
     if let largest = faceResults.max(by: { area($0.boundingBox) < area($1.boundingBox) }) {
       payload["faceArea"] = Double(area(largest.boundingBox))
+      // Brilho do rosto: com a luz atrás ele fica bem mais escuro que a cena.
+      if let luma = Self.meanLuma(buffer, in: largest.boundingBox) {
+        payload["faceLuma"] = luma
+      }
     }
     // Olhos fechados: todos os rostos grandes com os dois olhos "achatados".
     let bigFaces = faceResults.filter { area($0.boundingBox) > 0.01 }
@@ -122,6 +126,37 @@ final class SceneAnalyzer {
   }
 
   private static func area(_ r: CGRect) -> CGFloat { r.width * r.height }
+
+  /// Brilho médio (0–255) numa região normalizada do Vision (origem
+  /// embaixo à esquerda) de um buffer BGRA em pé.
+  private static func meanLuma(_ buffer: CVPixelBuffer, in box: CGRect) -> Double? {
+    guard CVPixelBufferGetPixelFormatType(buffer) == kCVPixelFormatType_32BGRA else { return nil }
+    CVPixelBufferLockBaseAddress(buffer, .readOnly)
+    defer { CVPixelBufferUnlockBaseAddress(buffer, .readOnly) }
+    guard let base = CVPixelBufferGetBaseAddress(buffer) else { return nil }
+    let w = CVPixelBufferGetWidth(buffer), h = CVPixelBufferGetHeight(buffer)
+    let row = CVPixelBufferGetBytesPerRow(buffer)
+    // Só o miolo do rosto (sem cabelo e fundo nas bordas da caixa).
+    let inner = box.insetBy(dx: box.width * 0.2, dy: box.height * 0.2)
+    let x0 = max(0, Int(inner.minX * CGFloat(w))), x1 = min(w - 1, Int(inner.maxX * CGFloat(w)))
+    let y0 = max(0, Int((1 - inner.maxY) * CGFloat(h))), y1 = min(h - 1, Int((1 - inner.minY) * CGFloat(h)))
+    guard x1 > x0, y1 > y0 else { return nil }
+    let ptr = base.assumingMemoryBound(to: UInt8.self)
+    let step = max(1, (x1 - x0) / 16)
+    var sum = 0.0, n = 0.0
+    var y = y0
+    while y <= y1 {
+      var x = x0
+      while x <= x1 {
+        let p = ptr + y * row + x * 4
+        sum += 0.114 * Double(p[0]) + 0.587 * Double(p[1]) + 0.299 * Double(p[2])
+        n += 1
+        x += step
+      }
+      y += step
+    }
+    return n > 0 ? sum / n : nil
+  }
 
   /// Pessoa de corpo inteiro com os pés fora da foto: os joelhos aparecem,
   /// mas os tornozelos não (ou estão colados na borda de baixo).

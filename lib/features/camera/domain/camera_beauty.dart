@@ -34,8 +34,7 @@ enum CameraBeauty {
   double smoothFor(double intensity) => hasSkin ? strengthFor(intensity) : 0;
 
   /// Quanto de maquiagem (0–1) para a intensidade da barrinha.
-  double makeupFor(double intensity) =>
-      hasMakeup ? strengthFor(intensity) : 0;
+  double makeupFor(double intensity) => hasMakeup ? strengthFor(intensity) : 0;
 
   static const double minIntensity = 0.15;
   static const double defaultIntensity = 0.5;

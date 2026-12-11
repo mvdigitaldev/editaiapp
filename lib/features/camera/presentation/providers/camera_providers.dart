@@ -83,7 +83,7 @@ class CameraPreferences {
   /// Fundo desfocado atrás da pessoa.
   final bool portrait;
 
-  /// Profundidade do retrato (0 = f/16, 1 = f/1.4).
+  /// Profundidade do retrato (0 = f/13, 1 = f/1.4).
   final double portraitStrength;
 
   /// Filtros favoritos (segurar no filtro), na ordem em que foram marcados.
@@ -140,7 +140,7 @@ class CameraPreferencesNotifier extends StateNotifier<CameraPreferences> {
   static const _timerKey = 'camera_timer';
   static const _voiceShutterKey = 'camera_voice_shutter';
   static const _portraitKey = 'camera_portrait';
-  static const _portraitStrengthKey = 'camera_portrait_strength';
+  static const _portraitStrengthKey = 'camera_portrait_strength_v2';
   static const _favoritesKey = 'camera_favorite_filters';
 
   Future<void> _load() async {

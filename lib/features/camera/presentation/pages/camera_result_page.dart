@@ -58,6 +58,9 @@ class _CameraResultPageState extends ConsumerState<CameraResultPage> {
   late final PageController _pages = PageController();
   int _index = 0;
   bool _saving = false;
+
+  /// Foto ampliada: arrastar move a foto, não troca de página.
+  bool _zoomed = false;
   late final Set<String> _saved = {
     if (widget.alreadySaved) ...widget.shots.map((s) => s.path),
   };
@@ -176,8 +179,14 @@ class _CameraResultPageState extends ConsumerState<CameraResultPage> {
                 // A mais nova fica na ponta; arrastar para a direita
                 // mostra as anteriores.
                 reverse: true,
+                physics: _zoomed
+                    ? const NeverScrollableScrollPhysics()
+                    : const PageScrollPhysics(),
                 itemCount: total,
-                onPageChanged: (i) => setState(() => _index = i),
+                onPageChanged: (i) => setState(() {
+                  _index = i;
+                  _zoomed = false;
+                }),
                 itemBuilder: (context, i) {
                   final s = widget.shots[i];
                   return Padding(
@@ -187,16 +196,18 @@ class _CameraResultPageState extends ConsumerState<CameraResultPage> {
                         Positioned.fill(
                           child: ClipRRect(
                             borderRadius: BorderRadius.circular(18),
-                            child: Image.file(
-                              File(s.path),
-                              fit: BoxFit.contain,
+                            child: _ZoomablePhoto(
+                              path: s.path,
                               semanticLabel: i == 0
                                   ? 'Foto que você acabou de tirar'
                                   : 'Foto ${i + 1} de $total',
+                              onZoomChanged: (z) {
+                                if (z != _zoomed) setState(() => _zoomed = z);
+                              },
                             ),
                           ),
                         ),
-                        if (s.aestheticsScore != null)
+                        if (s.aestheticsScore != null && !_zoomed)
                           Positioned(
                             left: 12,
                             right: 12,
@@ -209,14 +220,19 @@ class _CameraResultPageState extends ConsumerState<CameraResultPage> {
                 },
               ),
             ),
-            if (total > 1)
-              Padding(
-                padding: const EdgeInsets.only(top: 6),
-                child: Text(
-                  'Arraste para o lado para ver as outras fotos',
-                  style: BrandVisual.text(size: 14, color: Colors.white54),
-                ),
+            Padding(
+              padding: const EdgeInsets.only(top: 6),
+              child: Text(
+                _zoomed
+                    ? 'Toque duas vezes para voltar ao tamanho normal'
+                    : total > 1
+                        ? 'Arraste para o lado para ver as outras fotos. '
+                            'Use dois dedos para ampliar.'
+                        : 'Use dois dedos ou toque duas vezes para ampliar.',
+                textAlign: TextAlign.center,
+                style: BrandVisual.text(size: 14, color: Colors.white54),
               ),
+            ),
             if (shot.tips.isNotEmpty)
               Padding(
                 padding: const EdgeInsets.only(top: 4),
@@ -307,6 +323,101 @@ class _CameraResultPageState extends ConsumerState<CameraResultPage> {
             ),
             const SizedBox(height: 16),
           ],
+        ),
+      ),
+    );
+  }
+}
+
+/// Foto com zoom: pinça com dois dedos ou toque duplo (amplia onde tocou).
+class _ZoomablePhoto extends StatefulWidget {
+  const _ZoomablePhoto({
+    required this.path,
+    required this.semanticLabel,
+    required this.onZoomChanged,
+  });
+
+  final String path;
+  final String semanticLabel;
+  final ValueChanged<bool> onZoomChanged;
+
+  @override
+  State<_ZoomablePhoto> createState() => _ZoomablePhotoState();
+}
+
+class _ZoomablePhotoState extends State<_ZoomablePhoto>
+    with SingleTickerProviderStateMixin {
+  final _controller = TransformationController();
+  late final AnimationController _anim = AnimationController(
+    vsync: this,
+    duration: const Duration(milliseconds: 220),
+  );
+  Animation<Matrix4>? _tween;
+  Offset _tapAt = Offset.zero;
+
+  @override
+  void initState() {
+    super.initState();
+    _anim.addListener(() {
+      final t = _tween;
+      if (t != null) _controller.value = t.value;
+    });
+    _controller.addListener(_report);
+  }
+
+  bool _last = false;
+  void _report() {
+    final zoomed = _controller.value.getMaxScaleOnAxis() > 1.02;
+    if (zoomed != _last) {
+      _last = zoomed;
+      widget.onZoomChanged(zoomed);
+    }
+  }
+
+  void _animateTo(Matrix4 target) {
+    _tween = Matrix4Tween(begin: _controller.value, end: target)
+        .animate(CurvedAnimation(parent: _anim, curve: Curves.easeOut));
+    _anim.forward(from: 0);
+  }
+
+  void _onDoubleTap() {
+    if (_controller.value.getMaxScaleOnAxis() > 1.02) {
+      _animateTo(Matrix4.identity());
+      return;
+    }
+    const scale = 2.5;
+    final p = _tapAt;
+    _animateTo(
+      Matrix4.identity()
+        ..translateByDouble(-p.dx * (scale - 1), -p.dy * (scale - 1), 0, 1)
+        ..scaleByDouble(scale, scale, 1, 1),
+    );
+  }
+
+  @override
+  void dispose() {
+    _controller.removeListener(_report);
+    _controller.dispose();
+    _anim.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return GestureDetector(
+      onDoubleTapDown: (d) => _tapAt = d.localPosition,
+      onDoubleTap: _onDoubleTap,
+      child: InteractiveViewer(
+        transformationController: _controller,
+        minScale: 1,
+        maxScale: 6,
+        clipBehavior: Clip.none,
+        child: SizedBox.expand(
+          child: Image.file(
+            File(widget.path),
+            fit: BoxFit.contain,
+            semanticLabel: widget.semanticLabel,
+          ),
         ),
       ),
     );

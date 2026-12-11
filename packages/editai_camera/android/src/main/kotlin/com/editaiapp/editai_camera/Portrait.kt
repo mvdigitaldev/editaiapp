@@ -17,15 +17,23 @@ import kotlin.math.roundToInt
 object Portrait {
     /**
      * Aplica no próprio bitmap (mutável, ARGB_8888). [strength] 0–1, como a
-     * abertura: 0 = f/16 (quase nada), 0,5 = f/4.5 (padrão), 1 = f/1.4.
+     * abertura: 0 = f/13 (padrão, bem suave), 1 = f/1.4.
      */
     fun apply(bitmap: Bitmap, strength: Float = 0.5f) {
         try {
             val mask = personMask(bitmap) ?: return
-            blend(bitmap, mask, 0.0035f + 0.021f * strength.coerceIn(0f, 1f))
+            blend(bitmap, mask, blurFactor(strength))
         } catch (_: OutOfMemoryError) {
             // Sem memória: entrega a foto sem o desfoque.
         }
+    }
+
+    /**
+     * Desfoque (fração do lado maior). Em f/13 é bem suave. Igual ao iPhone.
+     */
+    fun blurFactor(strength: Float): Float {
+        val s = strength.coerceIn(0f, 1f).toDouble()
+        return (0.0015 + 0.0098 * Math.pow(s, 1.3)).toFloat()
     }
 
     /** Máscara 0–255 (pessoa = 255) no tamanho do bitmap. */
@@ -70,30 +78,60 @@ object Portrait {
         }
     }
 
+    /**
+     * Fundo desfocado sem a pessoa: o fundo vira um bitmap com transparência
+     * onde está a pessoa e é desfocado por redução. Como o Android guarda as
+     * cores pré-multiplicadas pela opacidade, a média sai só do fundo (a cor
+     * da pessoa não vaza e não aparece o halo em volta dela).
+     */
     private fun blend(bitmap: Bitmap, mask: IntArray, amount: Float) {
         val w = bitmap.width
         val h = bitmap.height
-        // Fundo desfocado: reduz bastante e amplia de volta (2 passadas).
-        val f = max(2, (max(w, h) * amount).roundToInt())
-        val s1 = Bitmap.createScaledBitmap(bitmap, max(1, w / f), max(1, h / f), true)
-        val s2 = Bitmap.createScaledBitmap(s1, max(1, w / (f * 2)), max(1, h / (f * 2)), true)
-        val s3 = Bitmap.createScaledBitmap(s2, max(1, w / f), max(1, h / f), true)
-        val blurred = Bitmap.createScaledBitmap(s3, w, h, true)
-        for (b in setOf(s1, s2, s3)) if (b !== blurred && b !== bitmap && !b.isRecycled) b.recycle()
+        val f = (max(w, h) * amount).roundToInt()
+        if (f < 2) return
 
         val band = 256
         val row = IntArray(w * band)
-        val rowBlur = IntArray(w * band)
+        // Fundo: opacidade = 1 − pessoa (borda da pessoa conta como pessoa).
+        val background = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
         var y = 0
+        while (y < h) {
+            val rows = minOf(band, h - y)
+            bitmap.getPixels(row, 0, w, 0, y, w, rows)
+            val offset = y * w
+            for (i in 0 until w * rows) {
+                val m = (mask[offset + i] and 0xFF) / 255f
+                val person = ((m - 0.12f) / 0.35f).coerceIn(0f, 1f)
+                val alpha = ((1f - person) * 255f).roundToInt()
+                row[i] = (alpha shl 24) or (row[i] and 0xFFFFFF)
+            }
+            background.setPixels(row, 0, w, 0, y, w, rows)
+            y += rows
+        }
+
+        val s1 = Bitmap.createScaledBitmap(background, max(1, w / f), max(1, h / f), true)
+        background.recycle()
+        val s2 = Bitmap.createScaledBitmap(s1, max(1, w / (f * 2)), max(1, h / (f * 2)), true)
+        val s3 = Bitmap.createScaledBitmap(s2, max(1, w / f), max(1, h / f), true)
+        val blurred = Bitmap.createScaledBitmap(s3, w, h, true)
+        for (b in setOf(s1, s2, s3)) if (b !== blurred && !b.isRecycled) b.recycle()
+
+        val rowBlur = IntArray(w * band)
+        y = 0
         while (y < h) {
             val rows = minOf(band, h - y)
             bitmap.getPixels(row, 0, w, 0, y, w, rows)
             blurred.getPixels(rowBlur, 0, w, 0, y, w, rows)
             val offset = y * w
             for (i in 0 until w * rows) {
-                val m = (mask[offset + i] and 0xFF) / 255f
+                var m = (mask[offset + i] and 0xFF) / 255f
                 if (m >= 0.999f) continue
-                val p = row[i]; val b = rowBlur[i]
+                val b = rowBlur[i]
+                // Sem fundo por perto (dentro da pessoa): fica o original.
+                val ba = (b ushr 24) / 255f
+                if (ba < 0.04f) continue
+                if (ba < 0.25f) m = max(m, 1f - ba / 0.25f)
+                val p = row[i]
                 fun ch(sh: Int): Int {
                     val pv = p shr sh and 0xFF
                     val bv = b shr sh and 0xFF

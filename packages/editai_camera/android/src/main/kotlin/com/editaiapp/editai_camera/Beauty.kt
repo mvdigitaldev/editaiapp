@@ -44,6 +44,7 @@ object Beauty {
         val rightBrow: List<PointF>,
         val outerLips: List<PointF>,
         val innerLips: List<PointF>,
+        val preciseLips: Boolean = false,
     )
 
     /** Aplica no próprio bitmap (precisa ser mutável, ARGB_8888). */
@@ -87,6 +88,12 @@ object Beauty {
             fun pts(type: Int) = f.getContour(type)?.points?.map { PointF(it.x / scale, it.y / scale) } ?: emptyList()
             val b = f.boundingBox
             if (b.width() / scale < 60) return null
+            // Lábios do MediaPipe (contorno exato) no rosto mais perto deste.
+            val fx = b.exactCenterX() / scale
+            val fy = b.exactCenterY() / scale
+            val lips = Lips.find(small, scale)
+                .filter { kotlin.math.hypot(it.centerX - fx, it.centerY - fy) < b.width() / scale * 0.6f }
+                .minByOrNull { kotlin.math.hypot(it.centerX - fx, it.centerY - fy) }
             return Face(
                 box = Rect(
                     (b.left / scale).toInt(), (b.top / scale).toInt(),
@@ -97,8 +104,9 @@ object Beauty {
                 rightEye = pts(FaceContour.RIGHT_EYE),
                 leftBrow = pts(FaceContour.LEFT_EYEBROW_TOP) + pts(FaceContour.LEFT_EYEBROW_BOTTOM).reversed(),
                 rightBrow = pts(FaceContour.RIGHT_EYEBROW_TOP) + pts(FaceContour.RIGHT_EYEBROW_BOTTOM).reversed(),
-                outerLips = pts(FaceContour.UPPER_LIP_TOP) + pts(FaceContour.LOWER_LIP_BOTTOM),
-                innerLips = pts(FaceContour.UPPER_LIP_BOTTOM) + pts(FaceContour.LOWER_LIP_TOP),
+                outerLips = lips?.outer ?: (pts(FaceContour.UPPER_LIP_TOP) + pts(FaceContour.LOWER_LIP_BOTTOM)),
+                innerLips = lips?.inner ?: (pts(FaceContour.UPPER_LIP_BOTTOM) + pts(FaceContour.LOWER_LIP_TOP)),
+                preciseLips = lips != null,
             )
         } catch (_: Exception) {
             return null
@@ -139,16 +147,23 @@ object Beauty {
 
         if (s.makeup > 0.01f && face.outerLips.size >= 6) {
             val a = s.makeup.coerceIn(0f, 1.6f)
-            val mask = drawMask(region, rw, rh, max(1f, faceW * 0.006f)) { c, p ->
+            // Contorno exato (MediaPipe): borda bem fina. ML Kit: um pouco
+            // maior, porque ele fica por dentro do lábio.
+            val outerScale = if (face.preciseLips) 1.02f else 1.08f
+            val mask = drawMask(region, rw, rh, max(1f, faceW * 0.0035f)) { c, p ->
                 p.color = Color.WHITE
-                c.drawPath(polygon(face.outerLips, 1.04f), p)
+                c.drawPath(polygon(face.outerLips, outerScale), p)
                 if (face.innerLips.size >= 4) {
                     p.color = Color.BLACK
                     c.drawPath(polygon(face.innerLips, 1f), p)
                 }
             }
             for (i in px.indices) {
-                val m = (mask[i] and 0xFF) / 255f * 0.35f * a
+                var m = (mask[i] and 0xFF) / 255f
+                if (m <= 0f) continue
+                // Dentes (claros e sem cor) e o fundo escuro da boca ficam sem batom.
+                m *= lipLikeness(px[i])
+                m *= 0.38f * a
                 if (m <= 0f) continue
                 px[i] = lipstick(px[i], m, s.lipR, s.lipG, s.lipB)
             }
@@ -169,6 +184,28 @@ object Beauty {
         out += (coarse - out) * (0.12f * min(k, 1f) + 0.25f * extra)
         out *= 1f + 0.08f * min(k, 1.3f)
         return (v + (out - v) * m).roundToInt().coerceIn(0, 255)
+    }
+
+    /**
+     * 0 = não é lábio (dente: claro e quase sem cor; interior escuro da
+     * boca), 1 = lábio. Transição suave para não marcar a borda.
+     */
+    private fun lipLikeness(p: Int): Float {
+        val r = (p shr 16 and 0xFF) / 255f
+        val g = (p shr 8 and 0xFF) / 255f
+        val b = (p and 0xFF) / 255f
+        val hi = max(r, max(g, b))
+        val lo = min(r, min(g, b))
+        val sat = if (hi > 0f) (hi - lo) / hi else 0f
+        val lum = 0.3f * r + 0.59f * g + 0.11f * b
+        val teeth = smoothstep(0.42f, 0.62f, lum) * (1f - smoothstep(0.14f, 0.30f, sat))
+        val dark = 1f - smoothstep(0.06f, 0.14f, lum)
+        return (1f - teeth) * (1f - dark)
+    }
+
+    private fun smoothstep(e0: Float, e1: Float, x: Float): Float {
+        val t = ((x - e0) / (e1 - e0)).coerceIn(0f, 1f)
+        return t * t * (3f - 2f * t)
     }
 
     /** Cor do batom com a luminosidade do lábio (+ um toque de "multiplicar"). */

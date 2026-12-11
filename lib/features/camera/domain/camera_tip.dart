@@ -16,6 +16,9 @@ enum CameraTipTrigger {
   zoomHigh('zoom_high'),
 
   // Aulas rápidas por tipo de cena (aparecem uma vez e somem sozinhas).
+  /// Foto bem de perto (macro): vem antes das outras cenas.
+  sceneMacro('scene_macro', lesson: true),
+
   /// Poste, placa, semáforo… na foto ("poluição visual").
   visualClutter('visual_clutter', lesson: true),
   sceneChild('scene_child', lesson: true),
@@ -206,6 +209,11 @@ const Map<CameraTipTrigger, CameraTip> defaultCameraTips = {
     trigger: CameraTipTrigger.scenePortrait,
     title: 'Retrato',
     message: 'Deixe um pouco de espaço acima da cabeça da pessoa.',
+  ),
+  CameraTipTrigger.sceneMacro: CameraTip(
+    trigger: CameraTipTrigger.sceneMacro,
+    title: 'Foto de pertinho',
+    message: 'Toque na tela sobre o elemento que deseja deixar em foco.',
   ),
   CameraTipTrigger.sceneSelfie: CameraTip(
     trigger: CameraTipTrigger.sceneSelfie,

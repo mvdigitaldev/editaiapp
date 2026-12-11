@@ -57,6 +57,8 @@ class CameraSession(
     private val main = Handler(Looper.getMainLooper())
     private val mainExecutor = ContextCompat.getMainExecutor(context)
     private val io: ExecutorService = Executors.newSingleThreadExecutor()
+    // Processa as fotos em outra fila: a câmera já pode tirar a próxima.
+    private val processor: ExecutorService = Executors.newSingleThreadExecutor()
     private val analysisExecutor: ExecutorService = Executors.newSingleThreadExecutor()
 
     private var provider: ProcessCameraProvider? = null
@@ -66,6 +68,15 @@ class CameraSession(
     private var isFront = false
     private var enhancement: String? = null
     private var closed = false
+
+    private var extensions: ExtensionsManager? = null
+    private var baseSelector: CameraSelector? = null
+    private var normalSelector: CameraSelector? = null
+    private var maxRes = false
+    private var bokehActive = false
+
+    /** O fabricante oferece o modo Bokeh (retrato de verdade) neste celular. */
+    private var bokehAvailable = false
 
     private var resolution: Size? = null
     private var rotationDegrees: Int? = null
@@ -94,6 +105,8 @@ class CameraSession(
                 var selector = base
                 try {
                     val manager = extFuture.get()
+                    extensions = manager
+                    bokehAvailable = manager.isExtensionAvailable(base, ExtensionMode.BOKEH)
                     val mode = when {
                         manager.isExtensionAvailable(base, ExtensionMode.AUTO) -> ExtensionMode.AUTO
                         manager.isExtensionAvailable(base, ExtensionMode.HDR) -> ExtensionMode.HDR
@@ -106,7 +119,10 @@ class CameraSession(
                 } catch (_: Exception) {
                     // Sem Extensions: segue com a câmera normal.
                 }
-                bind(provider, selector, maxResolution)
+                baseSelector = base
+                normalSelector = selector
+                maxRes = maxResolution
+                bind(provider, if (portrait) bokehSelector() ?: selector else selector, maxResolution)
             }, mainExecutor)
         }, mainExecutor)
 
@@ -114,14 +130,28 @@ class CameraSession(
         main.postDelayed({ maybeReady(force = true) }, 2500)
     }
 
+    private fun bokehSelector(): CameraSelector? {
+        val manager = extensions ?: return null
+        val base = baseSelector ?: return null
+        if (!bokehAvailable) return null
+        return try {
+            manager.getExtensionEnabledCameraSelector(base, ExtensionMode.BOKEH)
+        } catch (_: Exception) {
+            null
+        }
+    }
+
     private fun bind(provider: ProcessCameraProvider, selector: CameraSelector, maxResolution: Boolean) {
-        val producer = textures.createSurfaceProducer()
-        surfaceProducer = producer
+        // Reaproveita a textura do Flutter quando religa (retrato liga/desliga).
+        val producer = surfaceProducer ?: textures.createSurfaceProducer().also { surfaceProducer = it }
+        bokehActive = selector !== normalSelector && selector !== baseSelector
 
         val previewSelector = ResolutionSelector.Builder()
             .setAspectRatioStrategy(AspectRatioStrategy.RATIO_4_3_FALLBACK_AUTO_STRATEGY)
             .build()
-        val preview = Preview.Builder()
+        val previewBuilder = Preview.Builder()
+        watchFocusDistance(previewBuilder)
+        val preview = previewBuilder
             .setTargetRotation(Surface.ROTATION_0)
             // Espelho da frontal é feito no Dart (igual em todos os aparelhos).
             .setMirrorMode(MirrorMode.MIRROR_MODE_OFF)
@@ -165,6 +195,7 @@ class CameraSession(
             .setTargetRotation(Surface.ROTATION_0)
             .setResolutionSelector(captureSelectorBuilder.build())
             .setJpegQuality(97)
+            .setFlashMode(flashModeValue)
             .build()
         imageCapture = capture
 
@@ -185,8 +216,10 @@ class CameraSession(
                 if (now - lastStats > 330) {
                     lastStats = now
                     val plane = image.planes[0]
-                    LumaStats.compute(plane.buffer, image.width, image.height, plane.rowStride, plane.pixelStride)
-                        ?.let(onStats)
+                    LumaStats.compute(
+                        plane.buffer, image.width, image.height, plane.rowStride, plane.pixelStride,
+                        image.imageInfo.rotationDegrees,
+                    )?.let { stats -> onStats(stats + ("macro" to (!isFront && isMacro()))) }
                 }
                 // ML Kit fecha o frame quando terminar.
                 handedOff = sceneAnalyzer.submit(image, isFront)
@@ -207,6 +240,42 @@ class CameraSession(
                 return fail("open_failed", e2.message)
             }
         }
+        // Religou (retrato): volta o zoom que estava.
+        zoomValue?.let { z ->
+            val state = camera?.cameraInfo?.zoomState?.value
+            camera?.cameraControl?.setZoomRatio(z.coerceIn(state?.minZoomRatio ?: 1f, state?.maxZoomRatio ?: 1f))
+        }
+    }
+
+    /** Distância de foco atual em dioptrias (1 / metros). */
+    @Volatile private var focusDiopters: Float? = null
+
+    /** Lê a distância de foco a cada quadro (Camera2). */
+    @androidx.annotation.OptIn(androidx.camera.camera2.interop.ExperimentalCamera2Interop::class)
+    private fun watchFocusDistance(builder: Preview.Builder) {
+        try {
+            androidx.camera.camera2.interop.Camera2Interop.Extender(builder).setSessionCaptureCallback(
+                object : android.hardware.camera2.CameraCaptureSession.CaptureCallback() {
+                    override fun onCaptureCompleted(
+                        session: android.hardware.camera2.CameraCaptureSession,
+                        request: android.hardware.camera2.CaptureRequest,
+                        result: android.hardware.camera2.TotalCaptureResult,
+                    ) {
+                        focusDiopters = result.get(android.hardware.camera2.CaptureResult.LENS_FOCUS_DISTANCE)
+                    }
+                },
+            )
+        } catch (_: Throwable) {
+        }
+    }
+
+    /**
+     * Foto macro: lente focando a menos de ~20 cm (5 dioptrias), perto do
+     * foco mínimo da câmera.
+     */
+    private fun isMacro(): Boolean {
+        val d = focusDiopters ?: return false
+        return d >= 5f
     }
 
     private fun maybeReady(force: Boolean = false) {
@@ -233,6 +302,7 @@ class CameraSession(
                 "hasFlash" to (camera?.cameraInfo?.hasFlashUnit() ?: false),
                 "enhancement" to enhancement,
                 "photoMegapixels" to photo?.let { it.width.toDouble() * it.height / 1_000_000.0 },
+                "nativePortrait" to bokehAvailable,
             ),
             null,
             null,
@@ -245,15 +315,20 @@ class CameraSession(
         callback(null, code, message)
     }
 
+    private var flashModeValue = ImageCapture.FLASH_MODE_OFF
+    private var zoomValue: Float? = null
+
     fun setFlash(mode: String) {
-        imageCapture?.flashMode = when (mode) {
+        flashModeValue = when (mode) {
             "auto" -> ImageCapture.FLASH_MODE_AUTO
             "on" -> ImageCapture.FLASH_MODE_ON
             else -> ImageCapture.FLASH_MODE_OFF
         }
+        imageCapture?.flashMode = flashModeValue
     }
 
     fun setZoom(zoom: Float) {
+        zoomValue = zoom
         val cam = camera ?: return
         val state = cam.cameraInfo.zoomState.value
         val clamped = zoom.coerceIn(state?.minZoomRatio ?: 1f, state?.maxZoomRatio ?: 1f)
@@ -284,12 +359,35 @@ class CameraSession(
 
     @Volatile var beauty = BeautySettings()
     @Volatile var portrait = false
-    @Volatile var portraitStrength = 0.5f
+    @Volatile var portraitStrength = 0f
 
-    fun takePicture(deviceRotation: Int, clarity: Float, grade: PhotoGrade, cropAspect: Float, callback: InfoCallback) {
+    /** Modelo do MediaPipe para achar os lábios com precisão (maquiagem). */
+    @Volatile var faceModelPath: String? = null
+
+    /**
+     * Retrato: se o celular tem o modo Bokeh do fabricante, religa a câmera
+     * com ele (desfoque do próprio aparelho). Senão, desfoque simulado.
+     */
+    fun setPortrait(on: Boolean, strength: Float) {
+        val changed = portrait != on
+        portrait = on
+        portraitStrength = strength
+        if (!changed || !bokehAvailable) return
+        main.post {
+            val provider = provider ?: return@post
+            val normal = normalSelector ?: return@post
+            if (closed) return@post
+            val selector = if (on) bokehSelector() ?: normal else normal
+            bind(provider, selector, maxRes)
+        }
+    }
+
+    fun takePicture(deviceRotation: Int, clarity: Float, grade: PhotoGrade, cropAspect: Float, onCaptured: () -> Unit, callback: InfoCallback) {
         val beautyNow = beauty
-        val portraitNow = portrait
+        // Com o Bokeh do fabricante a foto já vem com o fundo desfocado.
+        val portraitNow = portrait && !bokehActive
         val strengthNow = portraitStrength
+        val modelPath = faceModelPath
         val capture = imageCapture ?: return callback(null, "not_open", "Câmera fechada")
         // Rotação da foto = como a pessoa segura o celular.
         capture.targetRotation = when ((deviceRotation % 360 + 360) % 360) {
@@ -298,23 +396,28 @@ class CameraSession(
             270 -> Surface.ROTATION_270
             else -> Surface.ROTATION_0
         }
-        val raw = File(context.cacheDir, "editai_raw_${System.currentTimeMillis()}.jpg")
+        val raw = File(context.cacheDir, "editai_raw_${System.nanoTime()}.jpg")
         val metadata = ImageCapture.Metadata().apply { isReversedHorizontal = isFront }
         val options = ImageCapture.OutputFileOptions.Builder(raw).setMetadata(metadata).build()
 
         capture.takePicture(options, io, object : ImageCapture.OnImageSavedCallback {
             override fun onImageSaved(output: ImageCapture.OutputFileResults) {
-                try {
-                    val out = File(context.cacheDir, "editai_camera_${System.currentTimeMillis()}.jpg")
-                    val (w, h) = PhotoProcessor.process(raw, out, clarity, beautyNow, portraitNow, grade, cropAspect, strengthNow)
-                    raw.delete()
-                    callback(mapOf("path" to out.absolutePath, "width" to w, "height" to h), null, null)
-                } catch (e: Throwable) {
-                    callback(null, "capture_failed", e.message)
+                onCaptured()
+                processor.execute {
+                    try {
+                        if (beautyNow.makeup > 0.01f) Lips.ensure(context, modelPath)
+                        val out = File(context.cacheDir, "editai_camera_${System.currentTimeMillis()}.jpg")
+                        val (w, h) = PhotoProcessor.process(raw, out, clarity, beautyNow, portraitNow, grade, cropAspect, strengthNow)
+                        raw.delete()
+                        callback(mapOf("path" to out.absolutePath, "width" to w, "height" to h), null, null)
+                    } catch (e: Throwable) {
+                        callback(null, "capture_failed", e.message)
+                    }
                 }
             }
 
             override fun onError(exception: ImageCaptureException) {
+                onCaptured()
                 callback(null, "capture_failed", exception.message)
             }
         })
@@ -335,6 +438,7 @@ class CameraSession(
             sceneAnalyzer.close()
             analysisExecutor.shutdown()
             io.shutdown()
+            processor.shutdown()
         }
     }
 }

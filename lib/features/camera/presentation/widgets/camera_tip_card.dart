@@ -127,6 +127,7 @@ IconData cameraTipIcon(CameraTipTrigger trigger) => switch (trigger) {
       CameraTipTrigger.sceneLandscape => Icons.terrain_rounded,
       CameraTipTrigger.sceneDocument => Icons.description_rounded,
       CameraTipTrigger.sceneFlower => Icons.local_florist_rounded,
+      CameraTipTrigger.sceneMacro => Icons.filter_vintage_rounded,
       CameraTipTrigger.scenePortrait => Icons.person_rounded,
       CameraTipTrigger.sceneSelfie => Icons.face_rounded,
       CameraTipTrigger.selfieTooClose => Icons.zoom_out_map_rounded,

@@ -20,6 +20,9 @@ class SceneSignals {
     this.recentShots = 0,
     this.feetCut = false,
     this.visualClutter = false,
+    this.highlights,
+    this.faceLuma,
+    this.macro = false,
   });
 
   /// Quanto o celular está fora do nível, em graus (0 = reto).
@@ -67,6 +70,15 @@ class SceneSignals {
 
   /// Poste, placa, semáforo… atrapalhando a foto.
   final bool visualClutter;
+
+  /// Parte da imagem quase estourada (0–1): janela, céu, lâmpada.
+  final double? highlights;
+
+  /// Brilho médio (0–255) dentro do maior rosto.
+  final double? faceLuma;
+
+  /// Câmera focando bem de perto (foto macro).
+  final bool macro;
 }
 
 /// Converte a gravidade do acelerômetro no desvio do nível, em graus.

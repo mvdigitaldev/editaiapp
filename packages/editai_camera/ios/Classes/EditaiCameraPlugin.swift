@@ -67,6 +67,9 @@ public class EditaiCameraPlugin: NSObject, FlutterPlugin, FlutterStreamHandler {
           }
         }
         session.sceneAnalyzer.configureBlink(modelPath: faceModelPath)
+        DispatchQueue.global(qos: .userInitiated).async {
+          LipFinder.shared.configure(modelPath: faceModelPath)
+        }
         session.sceneAnalyzer.onScene = { [weak self] scene in
           DispatchQueue.main.async { self?.eventSink?(scene) }
         }
@@ -128,7 +131,13 @@ public class EditaiCameraPlugin: NSObject, FlutterPlugin, FlutterStreamHandler {
         deviceRotation: args["deviceRotation"] as? Int ?? 0,
         clarity: args["clarity"] as? Double ?? 0,
         grade: Self.grade(from: args),
-        cropAspect: (args["cropAspect"] as? NSNumber)?.doubleValue ?? 0
+        cropAspect: (args["cropAspect"] as? NSNumber)?.doubleValue ?? 0,
+        onCaptured: { [weak self] in
+          let id = args["requestId"] as? Int ?? 0
+          DispatchQueue.main.async {
+            self?.eventSink?(["type": "captured", "requestId": id])
+          }
+        }
       ) { outcome in
         DispatchQueue.main.async {
           switch outcome {

@@ -42,6 +42,7 @@ class EditaiCameraPreview {
     this.enhancement,
     this.photoMegapixels,
     this.liveBeauty = false,
+    this.nativePortrait = false,
   });
 
   factory EditaiCameraPreview.fromMap(Map<dynamic, dynamic> m) {
@@ -58,6 +59,7 @@ class EditaiCameraPreview {
       enhancement: m['enhancement'] as String?,
       photoMegapixels: (m['photoMegapixels'] as num?)?.toDouble(),
       liveBeauty: m['liveBeauty'] as bool? ?? false,
+      nativePortrait: m['nativePortrait'] as bool? ?? false,
     );
   }
 
@@ -90,6 +92,11 @@ class EditaiCameraPreview {
   /// Pele lisa/maquiagem aparecem no preview (iOS). No Android só na foto.
   final bool liveBeauty;
 
+  /// O retrato usa o desfoque do próprio celular: profundidade real das
+  /// câmeras no iPhone (com a abertura da barrinha) ou o modo Bokeh do
+  /// fabricante no Android (aí a barrinha não muda a força).
+  final bool nativePortrait;
+
   /// Proporção largura/altura do preview já em pé.
   double get aspectRatio {
     final w = quarterTurns.isOdd ? bufferHeight : bufferWidth;
@@ -104,11 +111,23 @@ class EditaiFrameStats {
     required this.mean,
     required this.center,
     required this.edge,
+    this.highlights,
+    this.top,
+    this.macro = false,
   });
 
   final double mean;
   final double center;
   final double edge;
+
+  /// Parte da imagem quase estourada (brilho > 235), 0–1.
+  final double? highlights;
+
+  /// Brilho do terço de cima (céu, janela atrás da pessoa).
+  final double? top;
+
+  /// Câmera focando bem de perto (foto macro).
+  final bool macro;
 }
 
 /// O que a IA do aparelho (Vision no iOS, ML Kit no Android) viu na cena.
@@ -121,6 +140,7 @@ class EditaiSceneInfo {
     this.eyeClosure,
     this.horizonDegrees,
     this.feetCut = false,
+    this.faceLuma,
   });
 
   factory EditaiSceneInfo.fromMap(Map<dynamic, dynamic> m) {
@@ -140,6 +160,7 @@ class EditaiSceneInfo {
       eyeClosure: (m['eyeClosure'] as num?)?.toDouble(),
       horizonDegrees: (m['horizon'] as num?)?.toDouble(),
       feetCut: m['feetCut'] == true,
+      faceLuma: (m['faceLuma'] as num?)?.toDouble(),
     );
   }
 
@@ -163,6 +184,9 @@ class EditaiSceneInfo {
 
   /// Pessoa de corpo inteiro com os pés fora da foto (câmera traseira).
   final bool feetCut;
+
+  /// Brilho médio (0–255) dentro do maior rosto.
+  final double? faceLuma;
 }
 
 /// Nota estética da foto (iOS 18+).
@@ -201,6 +225,7 @@ class EditaiCamera {
   static Stream<EditaiFrameStats>? _stats;
   static Stream<EditaiSceneInfo>? _scene;
   static Stream<dynamic>? _raw;
+  static int _requestSeq = 0;
 
   static Stream<dynamic> get _eventStream =>
       _raw ??= _events.receiveBroadcastStream().asBroadcastStream();
@@ -222,6 +247,9 @@ class EditaiCamera {
         mean: (m['mean'] as num).toDouble(),
         center: (m['center'] as num).toDouble(),
         edge: (m['edge'] as num).toDouble(),
+        highlights: (m['highlights'] as num?)?.toDouble(),
+        top: (m['top'] as num?)?.toDouble(),
+        macro: m['macro'] == true || m['macro'] == 1,
       );
     }).asBroadcastStream();
   }
@@ -283,9 +311,9 @@ class EditaiCamera {
 
   /// Modo retrato: fundo desfocado atrás da pessoa. No iOS aparece ao vivo;
   /// no Android, só na foto.
-  /// [strength] 0–1, como a abertura do iPhone: 0 = f/16, 0,5 = f/4.5,
+  /// [strength] 0–1, como a abertura do iPhone: 0 = f/13 (bem suave),
   /// 1 = f/1.4 (fundo bem desfocado).
-  static Future<void> setPortrait(bool enabled, {double strength = 0.5}) =>
+  static Future<void> setPortrait(bool enabled, {double strength = 0}) =>
       _invoke('setPortrait', {
         'enabled': enabled,
         'strength': strength.clamp(0.0, 1.0),
@@ -307,7 +335,10 @@ class EditaiCamera {
   /// (ex.: 9/16 = formato dos Stories, em pé ou deitada). 0 = sem recorte.
   /// [filmLook] (0–1): acabamento de filme só na foto — segura os brancos,
   /// lava um pouco os pretos e põe grão.
+  /// [onCaptured]: chamado assim que o sensor terminou a captura (antes do
+  /// processamento): a próxima foto já pode ser tirada.
   static Future<EditaiPhoto> takePicture({
+    void Function()? onCaptured,
     int deviceRotation = 0,
     double clarity = 0,
     List<double>? colorMatrix,
@@ -316,18 +347,38 @@ class EditaiCamera {
     double filmLook = 0,
     List<double>? editaiGrade,
   }) async {
-    final m = await _invoke<Map>('takePicture', {
-      'deviceRotation': deviceRotation,
-      'clarity': clarity.clamp(0.0, 1.0),
-      if (colorMatrix != null && colorMatrix.length == 20)
-        'colorMatrix': colorMatrix,
-      'vignette': vignette.clamp(0.0, 1.0),
-      if (cropAspect > 0 && cropAspect < 1) 'cropAspect': cropAspect,
-      if (filmLook > 0) 'filmLook': filmLook.clamp(0.0, 1.0),
-      // "Filtro Editaí" (44 valores, ordem fixa definida no app).
-      if (editaiGrade != null && editaiGrade.length == 44)
-        'editaiGrade': editaiGrade,
-    });
+    final requestId = ++_requestSeq;
+    StreamSubscription<dynamic>? sub;
+    if (onCaptured != null) {
+      sub = _eventStream
+          .where((e) =>
+              e is Map &&
+              e['type'] == 'captured' &&
+              e['requestId'] == requestId)
+          .take(1)
+          .listen((_) => onCaptured());
+    }
+    final Map? m;
+    try {
+      m = await _invoke<Map>('takePicture', {
+        'requestId': requestId,
+        'deviceRotation': deviceRotation,
+        'clarity': clarity.clamp(0.0, 1.0),
+        if (colorMatrix != null && colorMatrix.length == 20)
+          'colorMatrix': colorMatrix,
+        'vignette': vignette.clamp(0.0, 1.0),
+        if (cropAspect > 0 && cropAspect < 1) 'cropAspect': cropAspect,
+        if (filmLook > 0) 'filmLook': filmLook.clamp(0.0, 1.0),
+        // "Filtro Editaí" (44 valores, ordem fixa definida no app).
+        if (editaiGrade != null && editaiGrade.length == 44)
+          'editaiGrade': editaiGrade,
+      });
+    } finally {
+      // Se o aviso de "capturada" não veio (erro), libera do mesmo jeito.
+      if (sub != null) {
+        await sub.cancel();
+      }
+    }
     if (m == null) throw EditaiCameraException('capture_failed');
     final a = m['aesthetics'];
     return EditaiPhoto(

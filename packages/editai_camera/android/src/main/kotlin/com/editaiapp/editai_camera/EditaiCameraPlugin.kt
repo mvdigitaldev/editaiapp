@@ -130,6 +130,7 @@ class EditaiCameraPlugin :
             "open" -> {
                 val front = call.argument<Boolean>("front") ?: false
                 val maxResolution = call.argument<Boolean>("maxResolution") ?: false
+                val faceModelPath = call.argument<String>("faceModelPath")
                 ensurePermission { granted ->
                     if (!granted) {
                         result.error("permission_denied", "Sem acesso à câmera", null)
@@ -144,6 +145,7 @@ class EditaiCameraPlugin :
                         onScene = { scene -> main.post { eventSink?.success(scene) } },
                     )
                     session = newSession
+                    newSession.faceModelPath = faceModelPath
                     newSession.open(front, maxResolution) { info, code, message ->
                         if (info != null) {
                             result.success(info)
@@ -190,9 +192,10 @@ class EditaiCameraPlugin :
             }
 
             "setPortrait" -> {
-                session?.portrait = call.argument<Boolean>("enabled") ?: false
-                session?.portraitStrength =
-                    (call.argument<Double>("strength") ?: 0.5).toFloat().coerceIn(0f, 1f)
+                session?.setPortrait(
+                    call.argument<Boolean>("enabled") ?: false,
+                    (call.argument<Double>("strength") ?: 0.5).toFloat().coerceIn(0f, 1f),
+                )
                 result.success(null)
             }
 
@@ -218,6 +221,10 @@ class EditaiCameraPlugin :
                             ?.toFloatArray(),
                     ),
                     (call.argument<Double>("cropAspect") ?: 0.0).toFloat(),
+                    onCaptured = {
+                        val id = call.argument<Int>("requestId") ?: 0
+                        main.post { eventSink?.success(mapOf("type" to "captured", "requestId" to id)) }
+                    },
                 ) { info, code, message ->
                     main.post {
                         if (info != null) result.success(info) else result.error(code ?: "capture_failed", message, null)

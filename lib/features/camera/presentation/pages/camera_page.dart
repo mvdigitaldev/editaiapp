@@ -91,6 +91,12 @@ class _CameraPageState extends ConsumerState<CameraPage>
 
   bool _capturing = false;
 
+  /// Fotos capturadas que ainda estão sendo processadas/salvas.
+  int _processing = 0;
+
+  /// Piscada preta rápida do obturador (como o app Câmera).
+  bool _blink = false;
+
   /// Fotos tiradas enquanto o app está aberto (já salvas na galeria), da
   /// mais nova para a mais antiga. A mais nova aparece na miniatura ao lado
   /// do botão, como na câmera do iPhone.
@@ -417,6 +423,9 @@ class _CameraPageState extends ConsumerState<CameraPage>
           zoom: _zoom,
           recentShots: _recentShots(),
           feetCut: scene?.feetCut ?? false,
+          highlights: _luma?.highlights,
+          faceLuma: scene?.faceLuma,
+          macro: _luma?.macro ?? false,
           visualClutter: scene != null &&
               hasVisualClutter(
                 labels: scene.labels,
@@ -807,8 +816,23 @@ class _CameraPageState extends ConsumerState<CameraPage>
     final photoTips = _tipLog.sinceLastPhoto;
     _tipLog.markPhoto(DateTime.now());
     _shots.add(DateTime.now());
-    setState(() => _capturing = true);
+    // Aberta pelo editor: espera a foto pronta para mostrar. Na câmera
+    // normal o botão volta assim que o sensor captura (fotos em sequência).
+    final waitAll = widget.args.returnPhotoPath;
+    setState(() {
+      _capturing = true;
+      _processing++;
+      _blink = true;
+    });
     HapticFeedback.mediumImpact();
+    Future<void>.delayed(const Duration(milliseconds: 90), () {
+      if (mounted) setState(() => _blink = false);
+    });
+    void released() {
+      if (!waitAll && mounted && _capturing) {
+        setState(() => _capturing = false);
+      }
+    }
 
     String? outputPath;
     EditaiAesthetics? aesthetics;
@@ -831,6 +855,10 @@ class _CameraPageState extends ConsumerState<CameraPage>
       final EditaiPhoto photo;
       try {
         photo = await EditaiCamera.takePicture(
+          onCaptured: () {
+            if (screenFlash && mounted) setState(() => _screenFlash = false);
+            released();
+          },
           deviceRotation: _deviceRotation(),
           clarity: prefs.sharpEnabled ? 0.6 : 0,
           colorMatrix: nativeColor ? filterTuneToMergedColorMatrix(tune) : null,
@@ -846,8 +874,9 @@ class _CameraPageState extends ConsumerState<CameraPage>
       outputPath = photo.path;
       aesthetics = photo.aesthetics;
 
+      released();
       if (filter != null && filter.hasLut) {
-        if (mounted) setState(() => _applyingFilter = true);
+        if (mounted && waitAll) setState(() => _applyingFilter = true);
         final FilterGradeEngine engine = ref.read(filterGradeEngineProvider);
         final bytes = await engine.applyToJpeg(
           jpegBytes: await File(photo.path).readAsBytes(),
@@ -871,9 +900,12 @@ class _CameraPageState extends ConsumerState<CameraPage>
     } finally {
       if (mounted) {
         setState(() {
-          _capturing = false;
+          if (waitAll || _capturing) _capturing = false;
           _applyingFilter = false;
+          _processing = (_processing - 1).clamp(0, 99);
         });
+      } else {
+        _processing = (_processing - 1).clamp(0, 99);
       }
     }
 
@@ -928,7 +960,7 @@ class _CameraPageState extends ConsumerState<CameraPage>
   /// Toque na miniatura: abre a última foto; arrastando para o lado, as
   /// outras tiradas desde que o app abriu.
   Future<void> _openLastPhoto() async {
-    if (_capturing) return;
+    if (_capturing || _processing > 0) return;
     _taken.removeWhere((s) => !File(s.path).existsSync());
     if (_taken.isEmpty) {
       setState(() {});
@@ -1203,6 +1235,10 @@ class _CameraPageState extends ConsumerState<CameraPage>
                         right: 76,
                         bottom: 168,
                         child: _PortraitPanel(
+                          // Android com Bokeh do fabricante: a força é a do
+                          // próprio celular (sem barrinha).
+                          fixed: Platform.isAndroid &&
+                              (_preview?.nativePortrait ?? false),
                           strength: prefs.portraitStrength,
                           onChanged: (v) => _onPortraitStrength(v),
                           onChangeEnd: (v) =>
@@ -1232,6 +1268,7 @@ class _CameraPageState extends ConsumerState<CameraPage>
                         enabled: _status == _CameraStatus.ready,
                         canSwitch: _hasFront,
                         lastPhotoPath: _lastPhotoPath,
+                        processing: _processing > 0,
                         onLastPhoto: _openLastPhoto,
                         counting: _countdown != null,
                         onShutter: _onShutterPressed,
@@ -1297,7 +1334,13 @@ class _CameraPageState extends ConsumerState<CameraPage>
                           ),
                         ),
                       ),
-                    if (_capturing)
+                    if (_blink)
+                      const Positioned.fill(
+                        child: IgnorePointer(
+                          child: ColoredBox(color: Colors.black54),
+                        ),
+                      ),
+                    if (_capturing && widget.args.returnPhotoPath)
                       Container(
                         color: Colors.black.withValues(alpha: 0.35),
                         alignment: Alignment.center,
@@ -1469,6 +1512,7 @@ class _BottomControls extends StatelessWidget {
     required this.enabled,
     required this.canSwitch,
     required this.lastPhotoPath,
+    required this.processing,
     required this.counting,
     required this.onLastPhoto,
     required this.onShutter,
@@ -1481,6 +1525,9 @@ class _BottomControls extends StatelessWidget {
 
   /// Última foto tirada (null antes da primeira).
   final String? lastPhotoPath;
+
+  /// Ainda processando a foto que acabou de ser tirada.
+  final bool processing;
 
   /// Contagem do temporizador em andamento (o botão vira "cancelar").
   final bool counting;
@@ -1504,7 +1551,27 @@ class _BottomControls extends StatelessWidget {
               transitionBuilder: (child, anim) =>
                   ScaleTransition(scale: anim, child: child),
               child: last == null
-                  ? const SizedBox(width: 56, height: 56)
+                  ? (processing
+                      ? Container(
+                          key: const ValueKey('processing'),
+                          width: 56,
+                          height: 56,
+                          decoration: BoxDecoration(
+                            borderRadius: BorderRadius.circular(10),
+                            border: Border.all(color: Colors.white, width: 2),
+                            color: Colors.black,
+                          ),
+                          alignment: Alignment.center,
+                          child: const SizedBox(
+                            width: 22,
+                            height: 22,
+                            child: CircularProgressIndicator(
+                              strokeWidth: 2.5,
+                              color: Colors.white,
+                            ),
+                          ),
+                        )
+                      : const SizedBox(width: 56, height: 56))
                   : Semantics(
                       key: ValueKey(last),
                       button: true,
@@ -1520,12 +1587,32 @@ class _BottomControls extends StatelessWidget {
                             color: Colors.black,
                           ),
                           clipBehavior: Clip.antiAlias,
-                          child: Image.file(
-                            File(last),
-                            fit: BoxFit.cover,
-                            cacheWidth: 168,
-                            gaplessPlayback: true,
-                            excludeFromSemantics: true,
+                          child: Stack(
+                            fit: StackFit.expand,
+                            children: [
+                              Image.file(
+                                File(last),
+                                fit: BoxFit.cover,
+                                cacheWidth: 168,
+                                gaplessPlayback: true,
+                                excludeFromSemantics: true,
+                              ),
+                              // A foto seguinte ainda está sendo salva.
+                              if (processing)
+                                const ColoredBox(
+                                  color: Colors.black45,
+                                  child: Center(
+                                    child: SizedBox(
+                                      width: 20,
+                                      height: 20,
+                                      child: CircularProgressIndicator(
+                                        strokeWidth: 2.5,
+                                        color: Colors.white,
+                                      ),
+                                    ),
+                                  ),
+                                ),
+                            ],
                           ),
                         ),
                       ),
@@ -1914,8 +2001,10 @@ class _PortraitPanel extends StatelessWidget {
     required this.strength,
     required this.onChanged,
     required this.onChangeEnd,
+    this.fixed = false,
   });
 
+  final bool fixed;
   final double strength;
   final ValueChanged<double> onChanged;
   final ValueChanged<double> onChangeEnd;
@@ -1933,37 +2022,50 @@ class _PortraitPanel extends StatelessWidget {
         color: Colors.black.withValues(alpha: 0.6),
         borderRadius: BorderRadius.circular(20),
       ),
-      child: Column(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          Text(
-            'Profundidade  ${PortraitDepth.label(strength)}',
-            style: BrandVisual.text(
-              size: 16,
-              weight: FontWeight.w800,
-              color: const Color(0xFFFFC83D),
-            ),
-          ),
-          Row(
-            children: [
-              Text('f/16', style: small),
-              Expanded(
-                child: Slider(
-                  value: strength,
-                  activeColor: const Color(0xFFFFC83D),
-                  inactiveColor: Colors.white24,
-                  semanticFormatterCallback: (v) =>
-                      'Profundidade ${PortraitDepth.label(v)}',
-                  onChanged: onChanged,
-                  onChangeEnd: onChangeEnd,
+      child: fixed
+          ? Padding(
+              padding: const EdgeInsets.only(bottom: 6),
+              child: Text(
+                'Retrato com o desfoque do seu celular',
+                textAlign: TextAlign.center,
+                style: BrandVisual.text(
+                  size: 16,
+                  weight: FontWeight.w800,
+                  color: const Color(0xFFFFC83D),
                 ),
               ),
-              Text('f/1.4', style: small),
-            ],
-          ),
-          Text('Mais à direita = fundo mais desfocado', style: small),
-        ],
-      ),
+            )
+          : Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Text(
+                  'Profundidade  ${PortraitDepth.label(strength)}',
+                  style: BrandVisual.text(
+                    size: 16,
+                    weight: FontWeight.w800,
+                    color: const Color(0xFFFFC83D),
+                  ),
+                ),
+                Row(
+                  children: [
+                    Text('f/13', style: small),
+                    Expanded(
+                      child: Slider(
+                        value: strength,
+                        activeColor: const Color(0xFFFFC83D),
+                        inactiveColor: Colors.white24,
+                        semanticFormatterCallback: (v) =>
+                            'Profundidade ${PortraitDepth.label(v)}',
+                        onChanged: onChanged,
+                        onChangeEnd: onChangeEnd,
+                      ),
+                    ),
+                    Text('f/1.4', style: small),
+                  ],
+                ),
+                Text('Mais à direita = fundo mais desfocado', style: small),
+              ],
+            ),
     );
   }
 }

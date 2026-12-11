@@ -30,6 +30,8 @@ struct FaceGeometry {
   var rightEye: [CGPoint]
   var leftBrow: [CGPoint]
   var rightBrow: [CGPoint]
+  /// Lábios vieram do MediaPipe (contorno exato).
+  var preciseLips = false
 
   var width: CGFloat { box.width }
 
@@ -52,7 +54,25 @@ struct FaceGeometry {
       leftEye: take(leftEye.count),
       rightEye: take(rightEye.count),
       leftBrow: take(leftBrow.count),
-      rightBrow: take(rightBrow.count))
+      rightBrow: take(rightBrow.count),
+      preciseLips: preciseLips)
+  }
+
+  /// Troca os lábios pelos do MediaPipe do rosto mais perto (se houver).
+  func withLips(from found: [LipFinder.Lips]) -> FaceGeometry {
+    let mouth = FaceGeometry.center(outerLips.isEmpty ? [CGPoint(x: box.midX, y: box.minY)] : outerLips)
+    guard
+      let best = found.min(by: {
+        hypot($0.center.x - mouth.x, $0.center.y - mouth.y)
+          < hypot($1.center.x - mouth.x, $1.center.y - mouth.y)
+      }),
+      hypot(best.center.x - mouth.x, best.center.y - mouth.y) < width * 0.35
+    else { return self }
+    var copy = self
+    copy.outerLips = best.outer
+    copy.innerLips = best.inner
+    copy.preciseLips = true
+    return copy
   }
 
   static func center(_ pts: [CGPoint]) -> CGPoint {
@@ -82,14 +102,20 @@ enum BeautyRenderer {
       scale < 1
       ? image.transformed(by: CGAffineTransform(scaleX: scale, y: scale)) : image
     let handler = VNImageRequestHandler(ciImage: small, options: [:])
-    return run(handler, size: extent.size, origin: extent.origin)
+    let faces = run(handler, size: extent.size, origin: extent.origin)
+    guard !faces.isEmpty, LipFinder.shared.isReady else { return faces }
+    let lips = LipFinder.shared.find(in: image, maxSide: maxSide)
+    return faces.map { $0.withLips(from: lips) }
   }
 
   static func detectFaces(in buffer: CVPixelBuffer) -> [FaceGeometry] {
     let handler = VNImageRequestHandler(cvPixelBuffer: buffer, orientation: .up, options: [:])
     let size = CGSize(
       width: CVPixelBufferGetWidth(buffer), height: CVPixelBufferGetHeight(buffer))
-    return run(handler, size: size, origin: .zero)
+    let faces = run(handler, size: size, origin: .zero)
+    guard !faces.isEmpty, LipFinder.shared.isReady else { return faces }
+    let lips = LipFinder.shared.find(in: buffer)
+    return faces.map { $0.withLips(from: lips) }
   }
 
   private static func run(_ handler: VNImageRequestHandler, size: CGSize, origin: CGPoint)
@@ -202,9 +228,18 @@ enum BeautyRenderer {
         "CIMultiplyBlendMode", parameters: [kCIInputBackgroundImageKey: out])
       let lips = colored.applyingFilter(
         "CIDissolveTransition", parameters: [kCIInputTargetImageKey: deep, kCIInputTimeKey: 0.15])
-      let mask = drawMask(region: region, feather: max(1, w * 0.006), opacity: 0.35 * a) { ctx in
-        fill(ctx, face.outerLips, scale: 1.04)
+      // Contorno exato (MediaPipe): borda fina, sem aumentar. Vision: um
+      // pouco maior, porque ele fica por dentro do lábio.
+      let outerScale: CGFloat = face.preciseLips ? 1.02 : 1.08
+      var mask = drawMask(region: region, feather: max(1, w * 0.0035), opacity: 0.38 * a) { ctx in
+        fill(ctx, face.outerLips, scale: outerScale)
         if face.innerLips.count >= 4 { fill(ctx, face.innerLips, scale: 1.0, gray: 0) }
+      }
+      // Dentes (claros e sem cor) e o fundo escuro da boca ficam sem batom.
+      if let kernel = lipKernel,
+        let guarded = kernel.apply(extent: region, arguments: [out.cropped(to: region), mask])
+      {
+        mask = guarded
       }
       out = lips.applyingFilter(
         "CIBlendWithMask",
@@ -236,6 +271,22 @@ enum BeautyRenderer {
     }
     return out
   }
+
+  /// Máscara × "parece lábio": 0 em dentes (claros e quase sem cor) e no
+  /// interior escuro da boca, com transição suave.
+  private static let lipKernel: CIColorKernel? = CIColorKernel(
+    source: """
+      kernel vec4 editaiLipGuard(__sample p, __sample m) {
+        float hi = max(p.r, max(p.g, p.b));
+        float lo = min(p.r, min(p.g, p.b));
+        float sat = hi > 0.0 ? (hi - lo) / hi : 0.0;
+        float lum = dot(p.rgb, vec3(0.3, 0.59, 0.11));
+        float teeth = smoothstep(0.42, 0.62, lum) * (1.0 - smoothstep(0.14, 0.30, sat));
+        float dark = 1.0 - smoothstep(0.06, 0.14, lum);
+        float k = m.r * (1.0 - teeth) * (1.0 - dark);
+        return vec4(k, k, k, 1.0);
+      }
+      """)
 
   // MARK: - Máscaras
 

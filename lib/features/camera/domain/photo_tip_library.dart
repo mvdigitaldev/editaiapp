@@ -262,6 +262,7 @@ const Map<CameraTipTrigger, List<String>> liveLessonTips = {
     'composition_06',
   ],
   CameraTipTrigger.manyAttempts: ['creative_04', 'creative_03', 'creative_02'],
+  CameraTipTrigger.sceneMacro: ['sharp_03', 'sharp_02', 'nature_05'],
   CameraTipTrigger.visualClutter: [
     'composition_03',
     'composition_02',
@@ -273,6 +274,7 @@ const Map<CameraTipTrigger, List<String>> liveLessonTips = {
 /// da dica, ex.: "Dica de composição").
 const Map<CameraTipTrigger, String> _lessonTitles = {
   CameraTipTrigger.visualClutter: 'Poluição visual',
+  CameraTipTrigger.sceneMacro: 'Foto de pertinho',
 };
 
 /// Escolhe a próxima dica de cada cena, em rodízio: começa pela mais
