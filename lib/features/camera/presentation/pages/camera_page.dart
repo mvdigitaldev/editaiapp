@@ -131,6 +131,9 @@ class _CameraPageState extends ConsumerState<CameraPage>
   double _shake = 0;
   EditaiFrameStats? _luma;
   Timer? _tickTimer;
+
+  /// Dicas paradas porque há outra tela por cima da câmera.
+  bool _tipsPaused = false;
   CameraTipTrigger? _shownTip;
 
   /// Texto da dica na tela (as aulas por cena vêm da biblioteca do Fabiano,
@@ -382,6 +385,27 @@ class _CameraPageState extends ConsumerState<CameraPage>
 
   void _tick() {
     if (!mounted || _status != _CameraStatus.ready) return;
+    // Outra tela por cima (galeria das fotos, editor…): a câmera não está
+    // à vista, então não analisa, não mostra nem fala dicas.
+    if (!(ModalRoute.of(context)?.isCurrent ?? true)) {
+      if (!_tipsPaused) {
+        _tipsPaused = true;
+        _stopVoice();
+        _praiseTimer?.cancel();
+        _tipEngine.reset();
+        _shownCard = null;
+        setState(() {
+          _shownTip = null;
+          _praise = null;
+        });
+      }
+      return;
+    }
+    if (_tipsPaused) {
+      // Voltou para a câmera: começa do zero (sem dica antiga na tela).
+      _tipsPaused = false;
+      _tipEngine.reset();
+    }
     final prefs = ref.read(cameraPreferencesProvider);
     final tilt = _tilt;
 

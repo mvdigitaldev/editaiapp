@@ -541,7 +541,10 @@ final class EditaiCameraSession: NSObject, FlutterTexture,
       let blurred = PortraitRenderer.depthBlur(
         data: data, strength: portraitStrength, context: ciContext, expected: image.extent)
     {
-      image = blurred
+      // O filtro carrega a orientação do sensor nos metadados; os pixels já
+      // estão em pé, então usa os metadados da foto normal (sem orientação).
+      // Sem isso o JPEG sai com "girar 90°" e aparece deitado.
+      image = blurred.settingProperties(Self.upright(image.properties))
       portraitDone = true
     }
     // HDR do iPhone (o brilho extra das luzes na tela XDR): guarda a razão
@@ -570,6 +573,8 @@ final class EditaiCameraSession: NSObject, FlutterTexture,
       image = GradeRenderer.apply(image, grade: grade)
     }
 
+    // Pixels já em pé: o JPEG nunca leva marca de "girar".
+    image = image.settingProperties(Self.upright(image.properties))
     let colorSpace =
       image.colorSpace ?? CGColorSpace(name: CGColorSpace.sRGB) ?? CGColorSpaceCreateDeviceRGB()
     let quality = CIImageRepresentationOption(
@@ -600,6 +605,19 @@ final class EditaiCameraSession: NSObject, FlutterTexture,
       result["aesthetics"] = score
     }
     return result
+  }
+
+  /// Metadados da foto com a orientação "em pé" (1), na raiz e no TIFF:
+  /// os pixels já foram girados, então o JPEG não pode pedir para girar.
+  static func upright(_ properties: [String: Any]) -> [String: Any] {
+    var props = properties
+    props[kCGImagePropertyOrientation as String] = 1
+    let tiffKey = kCGImagePropertyTIFFDictionary as String
+    if var tiff = props[tiffKey] as? [String: Any] {
+      tiff[kCGImagePropertyTIFFOrientation as String] = 1
+      props[tiffKey] = tiff
+    }
+    return props
   }
 
   /// Recorta no centro para lado menor ÷ lado maior = [shortOverLong],
