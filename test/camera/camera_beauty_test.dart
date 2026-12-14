@@ -46,7 +46,8 @@ void main() {
     expect(CameraBeauty.strengthFor(0.15), 0.15);
     expect(CameraBeauty.strengthFor(0.5), 0.5);
     expect(CameraBeauty.strengthFor(0.75), closeTo(0.9, 1e-9));
-    expect(CameraBeauty.strengthFor(1), closeTo(CameraBeauty.maxStrength, 1e-9));
+    expect(
+        CameraBeauty.strengthFor(1), closeTo(CameraBeauty.maxStrength, 1e-9));
     expect(CameraBeauty.off.smoothFor(1), 0);
     expect(CameraBeauty.skinMakeup.makeupFor(1), CameraBeauty.maxStrength);
   });

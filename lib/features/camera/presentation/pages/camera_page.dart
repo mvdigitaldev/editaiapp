@@ -17,6 +17,7 @@ import '../../../editor/filter_presets/filter_grade_engine.dart';
 import '../../../editor/filter_presets/filter_grade_provider.dart';
 import '../../../editor/filter_presets/filter_preset.dart';
 import '../../../auth/presentation/providers/auth_provider.dart';
+import '../../domain/macro_hint.dart';
 import '../../domain/portrait_depth.dart';
 import '../../domain/camera_beauty.dart';
 import '../../domain/camera_filters.dart';
@@ -134,6 +135,11 @@ class _CameraPageState extends ConsumerState<CameraPage>
 
   /// Dicas paradas porque há outra tela por cima da câmera.
   bool _tipsPaused = false;
+
+  /// Aviso de macro na tela (e quando a flor/inseto foi visto por último).
+  MacroHint? _macroHint;
+  DateTime? _macroHintAt;
+  DateTime? _macroSubjectAt;
   CameraTipTrigger? _shownTip;
 
   /// Texto da dica na tela (as aulas por cena vêm da biblioteca do Fabiano,
@@ -397,6 +403,7 @@ class _CameraPageState extends ConsumerState<CameraPage>
         setState(() {
           _shownTip = null;
           _praise = null;
+          _macroHint = null;
         });
       }
       return;
@@ -428,6 +435,8 @@ class _CameraPageState extends ConsumerState<CameraPage>
             faceArea: scene.faceArea,
             isFrontCamera: _front,
           );
+
+    _updateMacroHint(scene);
 
     CameraTipTrigger? next;
     if (prefs.tipsEnabled && !_capturing) {
@@ -483,6 +492,35 @@ class _CameraPageState extends ConsumerState<CameraPage>
     }
     _lastSceneKind = sceneKind;
     setState(() => _shownTip = next);
+  }
+
+  /// Aviso de macro: "Fotografia macro ativada" só quando o macro do
+  /// celular liga de verdade; nos outros casos é uma recomendação.
+  void _updateMacroHint(EditaiSceneInfo? scene) {
+    final now = DateTime.now();
+    if (scene != null && hasMacroSubject(scene.labels)) _macroSubjectAt = now;
+    final seen = _macroSubjectAt;
+    // A IA "pisca" entre um quadro e outro: vale o que viu há pouco.
+    final subject = seen != null &&
+        now.difference(seen) < const Duration(milliseconds: 2500);
+    final hint = macroHintFor(
+      isFrontCamera: _front,
+      macroCapable: _preview?.macroCapable ?? false,
+      macroNative: _luma?.macroNative ?? false,
+      subject: subject,
+      zoom: _zoom,
+    );
+    if (hint != null) {
+      if (hint == MacroHint.active && _macroHint != MacroHint.active) {
+        HapticFeedback.lightImpact();
+      }
+      _macroHint = hint;
+      _macroHintAt = now;
+    } else if (_macroHint != null &&
+        now.difference(_macroHintAt ?? now) >
+            const Duration(milliseconds: 1200)) {
+      _macroHint = null;
+    }
   }
 
   /// Texto do cartão: aula por cena = próxima dica da biblioteca do Fabiano;
@@ -1253,6 +1291,21 @@ class _CameraPageState extends ConsumerState<CameraPage>
                         ),
                       ),
                     ),
+                    if (_macroHint != null &&
+                        !(_portraitPanel && prefs.portrait) &&
+                        !(_beautyPanel && prefs.beauty.isOn))
+                      Positioned(
+                        left: 10,
+                        right: 76,
+                        bottom: 168,
+                        child: Center(
+                          child: _MacroBadge(
+                            hint: _macroHint!,
+                            onZoom:
+                                preview.maxZoom >= 2 ? () => _setZoom(2) : null,
+                          ),
+                        ),
+                      ),
                     if (_portraitPanel && prefs.portrait)
                       Positioned(
                         left: 10,
@@ -2090,6 +2143,67 @@ class _PortraitPanel extends StatelessWidget {
                 Text('Mais à direita = fundo mais desfocado', style: small),
               ],
             ),
+    );
+  }
+}
+
+/// Selo do macro, com a florzinha amarela (igual ao app Câmera do iPhone).
+class _MacroBadge extends StatelessWidget {
+  const _MacroBadge({required this.hint, this.onZoom});
+
+  final MacroHint hint;
+
+  /// Só no "sem lente macro": toque aproxima com o zoom 2×.
+  final VoidCallback? onZoom;
+
+  @override
+  Widget build(BuildContext context) {
+    final active = hint == MacroHint.active;
+    final text = switch (hint) {
+      MacroHint.active => 'Fotografia macro ativada',
+      MacroHint.getCloser => 'Chegue bem pertinho: o macro liga sozinho',
+      MacroHint.zoomIn => onZoom != null
+          ? 'Seu celular não tem macro. Fique a um palmo e toque aqui para o zoom 2×'
+          : 'Seu celular não tem macro. Fique a um palmo de distância',
+    };
+    final tap = hint == MacroHint.zoomIn ? onZoom : null;
+    return Semantics(
+      liveRegion: true,
+      button: tap != null,
+      child: GestureDetector(
+        onTap: tap,
+        child: Container(
+          constraints: const BoxConstraints(maxWidth: 320),
+          padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
+          decoration: BoxDecoration(
+            color: active ? const Color(0xFFFFD60A) : const Color(0xCC000000),
+            borderRadius: BorderRadius.circular(24),
+            border: active
+                ? null
+                : Border.all(color: const Color(0xFFFFD60A), width: 1.5),
+          ),
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Icon(
+                Icons.local_florist_rounded,
+                size: 24,
+                color: active ? Colors.black : const Color(0xFFFFD60A),
+              ),
+              const SizedBox(width: 8),
+              Flexible(
+                child: Text(
+                  text,
+                  style: BrandVisual.title(
+                    size: active ? 18 : 16,
+                    color: active ? Colors.black : Colors.white,
+                  ),
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
     );
   }
 }

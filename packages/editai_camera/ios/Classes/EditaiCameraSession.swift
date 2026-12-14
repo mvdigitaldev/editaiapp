@@ -215,6 +215,8 @@ final class EditaiCameraSession: NSObject, FlutterTexture,
       "liveBeauty": true,
       // Retrato com a profundidade real das câmeras (desfoque da Apple).
       "nativePortrait": photoOutput.isDepthDataDeliverySupported,
+      // Macro de verdade (lente que foca bem de perto).
+      "macroCapable": macroCapable,
     ]
     if let p = photoDimensions {
       info["photoMegapixels"] = Double(p.width) * Double(p.height) / 1_000_000
@@ -729,6 +731,7 @@ final class EditaiCameraSession: NSObject, FlutterTexture,
     if now - lastStatsTime > 0.33, var stats = Self.lumaStats(buffer) {
       lastStatsTime = now
       stats["macro"] = isMacro() ? 1 : 0
+      stats["macroNative"] = isNativeMacro() ? 1 : 0
       onStats?(stats)
     }
     sceneAnalyzer.submit(buffer, isFront: isFront)
@@ -880,14 +883,30 @@ final class EditaiCameraSession: NSObject, FlutterTexture,
   /// automático) mesmo no 1×, ou a lente está no foco mais perto que tem.
   private func isMacro() -> Bool {
     guard !isFront, let device = device else { return false }
+    if isNativeMacro() { return true }
     if device.isVirtualDevice, let active = device.activePrimaryConstituent {
-      if active.deviceType == .builtInUltraWideCamera && device.videoZoomFactor >= zoomBase * 0.95 {
-        return true
-      }
       if active.deviceType == .builtInWideAngleCamera { return active.lensPosition <= 0.12 }
       return false
     }
     return device.lensPosition <= 0.12
+  }
+
+  /// O celular tem macro de verdade: a ultra-angular foca a ~2 cm e o iPhone
+  /// troca para ela sozinho quando chega perto (a "florzinha" do app Câmera).
+  private var macroCapable: Bool {
+    guard !isFront, let device = device, device.isVirtualDevice else { return false }
+    return device.constituentDevices.contains {
+      $0.deviceType == .builtInUltraWideCamera && $0.minimumFocusDistance > 0
+        && $0.minimumFocusDistance <= 30
+    }
+  }
+
+  /// Macro do iPhone ligado agora: no zoom 1× quem está filmando é a
+  /// ultra-angular (o iPhone trocou de lente porque chegou bem perto).
+  private func isNativeMacro() -> Bool {
+    guard macroCapable, let device = device, let active = device.activePrimaryConstituent
+    else { return false }
+    return active.deviceType == .builtInUltraWideCamera && device.videoZoomFactor >= zoomBase * 0.95
   }
 
   /// Brilho médio (0–255) da imagem, do centro (40%×40%) e da borda.

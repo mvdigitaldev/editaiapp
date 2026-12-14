@@ -219,7 +219,7 @@ class CameraSession(
                     LumaStats.compute(
                         plane.buffer, image.width, image.height, plane.rowStride, plane.pixelStride,
                         image.imageInfo.rotationDegrees,
-                    )?.let { stats -> onStats(stats + ("macro" to (!isFront && isMacro()))) }
+                    )?.let { stats -> onStats(stats + ("macro" to (!isFront && isMacro())) + ("macroNative" to (!isFront && isNativeMacro()))) }
                 }
                 // ML Kit fecha o frame quando terminar.
                 handedOff = sceneAnalyzer.submit(image, isFront)
@@ -278,6 +278,30 @@ class CameraSession(
         return d >= 5f
     }
 
+    /**
+     * Macro de verdade: a câmera em uso foca a 5 cm ou menos (20 dioptrias).
+     * A maioria dos Android foca a ~10 cm na câmera principal; as lentes
+     * macro separadas (2 MP) não ficam acessíveis para outros apps.
+     */
+    @androidx.annotation.OptIn(androidx.camera.camera2.interop.ExperimentalCamera2Interop::class)
+    private fun macroCapable(): Boolean {
+        if (isFront) return false
+        val info = camera?.cameraInfo ?: return false
+        return try {
+            val min = androidx.camera.camera2.interop.Camera2CameraInfo.from(info)
+                .getCameraCharacteristic(android.hardware.camera2.CameraCharacteristics.LENS_INFO_MINIMUM_FOCUS_DISTANCE)
+            min != null && min >= 20f
+        } catch (_: Throwable) {
+            false
+        }
+    }
+
+    /** Macro de verdade ligado: lente capaz, focando a menos de ~10 cm. */
+    private fun isNativeMacro(): Boolean {
+        val d = focusDiopters ?: return false
+        return d >= 10f && macroCapable()
+    }
+
     private fun maybeReady(force: Boolean = false) {
         val callback = openCallback ?: return
         val producer = surfaceProducer ?: return
@@ -303,6 +327,7 @@ class CameraSession(
                 "enhancement" to enhancement,
                 "photoMegapixels" to photo?.let { it.width.toDouble() * it.height / 1_000_000.0 },
                 "nativePortrait" to bokehAvailable,
+                "macroCapable" to macroCapable(),
             ),
             null,
             null,

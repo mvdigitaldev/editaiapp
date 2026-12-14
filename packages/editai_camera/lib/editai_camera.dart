@@ -43,6 +43,7 @@ class EditaiCameraPreview {
     this.photoMegapixels,
     this.liveBeauty = false,
     this.nativePortrait = false,
+    this.macroCapable = false,
   });
 
   factory EditaiCameraPreview.fromMap(Map<dynamic, dynamic> m) {
@@ -60,6 +61,7 @@ class EditaiCameraPreview {
       photoMegapixels: (m['photoMegapixels'] as num?)?.toDouble(),
       liveBeauty: m['liveBeauty'] as bool? ?? false,
       nativePortrait: m['nativePortrait'] as bool? ?? false,
+      macroCapable: m['macroCapable'] as bool? ?? false,
     );
   }
 
@@ -97,6 +99,10 @@ class EditaiCameraPreview {
   /// fabricante no Android (aí a barrinha não muda a força).
   final bool nativePortrait;
 
+  /// O celular tem macro de verdade (lente que foca a poucos centímetros,
+  /// como a ultra-angular dos iPhone Pro).
+  final bool macroCapable;
+
   /// Proporção largura/altura do preview já em pé.
   double get aspectRatio {
     final w = quarterTurns.isOdd ? bufferHeight : bufferWidth;
@@ -114,6 +120,7 @@ class EditaiFrameStats {
     this.highlights,
     this.top,
     this.macro = false,
+    this.macroNative = false,
   });
 
   final double mean;
@@ -128,6 +135,9 @@ class EditaiFrameStats {
 
   /// Câmera focando bem de perto (foto macro).
   final bool macro;
+
+  /// Macro de verdade do celular ligado agora (a lente macro assumiu).
+  final bool macroNative;
 }
 
 /// O que a IA do aparelho (Vision no iOS, ML Kit no Android) viu na cena.
@@ -250,6 +260,7 @@ class EditaiCamera {
         highlights: (m['highlights'] as num?)?.toDouble(),
         top: (m['top'] as num?)?.toDouble(),
         macro: m['macro'] == true || m['macro'] == 1,
+        macroNative: m['macroNative'] == true || m['macroNative'] == 1,
       );
     }).asBroadcastStream();
   }
