@@ -45,6 +45,10 @@ object Beauty {
         val outerLips: List<PointF>,
         val innerLips: List<PointF>,
         val preciseLips: Boolean = false,
+        /** Maçãs do rosto do MediaPipe (vazio sem ele). */
+        val cheeks: List<PointF> = emptyList(),
+        /** Contorno, olhos e sobrancelhas vieram do MediaPipe (rosto virado ok). */
+        val mesh: Boolean = false,
     )
 
     /** Aplica no próprio bitmap (precisa ser mutável, ARGB_8888). */
@@ -94,19 +98,24 @@ object Beauty {
             val lips = Lips.find(small, scale)
                 .filter { kotlin.math.hypot(it.centerX - fx, it.centerY - fy) < b.width() / scale * 0.6f }
                 .minByOrNull { kotlin.math.hypot(it.centerX - fx, it.centerY - fy) }
+            // Com o MediaPipe: contorno, olhos, sobrancelhas e bochechas que
+            // acompanham o rosto virado de lado (os do ML Kit supõem de frente).
+            val mesh = lips != null && lips.oval.size >= 20 && lips.eyes.size == 2 && lips.brows.size == 2
             return Face(
                 box = Rect(
                     (b.left / scale).toInt(), (b.top / scale).toInt(),
                     (b.right / scale).toInt(), (b.bottom / scale).toInt(),
                 ),
-                oval = pts(FaceContour.FACE),
-                leftEye = pts(FaceContour.LEFT_EYE),
-                rightEye = pts(FaceContour.RIGHT_EYE),
-                leftBrow = pts(FaceContour.LEFT_EYEBROW_TOP) + pts(FaceContour.LEFT_EYEBROW_BOTTOM).reversed(),
-                rightBrow = pts(FaceContour.RIGHT_EYEBROW_TOP) + pts(FaceContour.RIGHT_EYEBROW_BOTTOM).reversed(),
+                oval = if (mesh) lips!!.oval else pts(FaceContour.FACE),
+                leftEye = if (mesh) lips!!.eyes[0] else pts(FaceContour.LEFT_EYE),
+                rightEye = if (mesh) lips!!.eyes[1] else pts(FaceContour.RIGHT_EYE),
+                leftBrow = if (mesh) lips!!.brows[0] else pts(FaceContour.LEFT_EYEBROW_TOP) + pts(FaceContour.LEFT_EYEBROW_BOTTOM).reversed(),
+                rightBrow = if (mesh) lips!!.brows[1] else pts(FaceContour.RIGHT_EYEBROW_TOP) + pts(FaceContour.RIGHT_EYEBROW_BOTTOM).reversed(),
                 outerLips = lips?.outer ?: (pts(FaceContour.UPPER_LIP_TOP) + pts(FaceContour.LOWER_LIP_BOTTOM)),
                 innerLips = lips?.inner ?: (pts(FaceContour.UPPER_LIP_BOTTOM) + pts(FaceContour.LOWER_LIP_TOP)),
                 preciseLips = lips != null,
+                cheeks = if (mesh) lips!!.cheeks else emptyList(),
+                mesh = mesh,
             )
         } catch (_: Exception) {
             return null
@@ -125,23 +134,30 @@ object Beauty {
         val px = IntArray(rw * rh)
         crop.getPixels(px, 0, rw, 0, 0, rw, rh)
 
+        // Máscara de pele (como a do Photoshop): formato do rosto × cor da
+        // pele. Tira olhos, cílios, sobrancelhas, boca, narinas, cabelo e fundo.
+        val shape = drawMask(region, rw, rh, max(2f, faceW * if (face.mesh) 0.012f else 0.03f)) { c, p -> skinShape(c, p, face, faceW) }
+        val skin = skinMask(px, shape, rw, rh, face, region, faceW)
+
         if (s.smooth > 0.01f) {
             // Desfoques por redução: "fino" (poros) e "grosso" (volume do rosto).
             val fine = IntArray(rw * rh)
             val coarse = IntArray(rw * rh)
             blurred(crop, max(1f, faceW * 0.006f)).also { it.getPixels(fine, 0, rw, 0, 0, rw, rh); it.recycle() }
             blurred(crop, max(4f, faceW * 0.04f)).also { it.getPixels(coarse, 0, rw, 0, 0, rw, rh); it.recycle() }
-            val mask = drawMask(region, rw, rh, max(2f, faceW * 0.03f)) { c, p -> skinShape(c, p, face, faceW) }
+            // Pele "lisa": desfoque médio, misturado onde não há contorno.
+            val mid = IntArray(rw * rh)
+            blurred(crop, max(2f, faceW * 0.016f)).also { it.getPixels(mid, 0, rw, 0, 0, rw, rh); it.recycle() }
             // 0–1 é o normal; até 1.6 no topo da barrinha (mais forte).
-            val k = s.smooth.coerceIn(0f, 1.6f)
+            val a = s.smooth.coerceIn(0f, 1.6f)
+            val extra = max(0f, a - 1f)
+            val k = min(a * 1.1f, 1.3f)
+            val lisa = 0.22f * min(a, 1f) + 0.4f * extra
+            val lift = 1f + 0.07f * min(a, 1.3f)
             for (i in px.indices) {
-                val m = (mask[i] and 0xFF) / 255f
-                if (m <= 0f) continue
-                val p = px[i]; val f = fine[i]; val c = coarse[i]
-                px[i] = (p and -0x1000000) or
-                    (smoothCh(p shr 16 and 0xFF, f shr 16 and 0xFF, c shr 16 and 0xFF, k, m) shl 16) or
-                    (smoothCh(p shr 8 and 0xFF, f shr 8 and 0xFF, c shr 8 and 0xFF, k, m) shl 8) or
-                    smoothCh(p and 0xFF, f and 0xFF, c and 0xFF, k, m)
+                val m = skin[i]
+                if (m <= 0.004f) continue
+                px[i] = smoothPixel(px[i], fine[i], coarse[i], mid[i], k, lisa, lift, m)
             }
         }
 
@@ -169,21 +185,37 @@ object Beauty {
             }
         }
 
-        crop.setPixels(px, 0, rw, 0, 0, rw, rh)
+        if (s.makeup > 0.01f) blush(px, rw, rh, skin, face, region, faceW, s.makeup)
 
-        if (s.makeup > 0.01f) blush(crop, face, region, faceW, s.makeup)
+        crop.setPixels(px, 0, rw, 0, 0, rw, rh)
 
         Canvas(bitmap).drawBitmap(crop, region.left.toFloat(), region.top.toFloat(), null)
         crop.recycle()
     }
 
-    /** v + k·(grosso − fino) dentro da pele, + leve uniformização e brilho. */
-    private fun smoothCh(v: Int, fine: Int, coarse: Int, k: Float, m: Float): Int {
-        val extra = max(0f, k - 1f)
-        var out = v + min(k, 1.2f) * (coarse - fine)
-        out += (coarse - out) * (0.12f * min(k, 1f) + 0.25f * extra)
-        out *= 1f + 0.08f * min(k, 1.3f)
-        return (v + (out - v) * m).roundToInt().coerceIn(0, 255)
+    /**
+     * Pele lisa sem perder contornos: tira as manchas (diferenças pequenas
+     * entre os desfoques) e deixa as bordas fortes (pálpebra, narina, boca).
+     * Depois mistura um desfoque médio só onde é "plano", devolvendo os poros.
+     */
+    private fun smoothPixel(p: Int, f: Int, c: Int, md: Int, k: Float, lisa: Float, lift: Float, m: Float): Int {
+        val pr = p shr 16 and 0xFF; val pg = p shr 8 and 0xFF; val pb = p and 0xFF
+        val fr = f shr 16 and 0xFF; val fg = f shr 8 and 0xFF; val fb = f and 0xFF
+        val dr = (c shr 16 and 0xFF) - fr; val dg = (c shr 8 and 0xFF) - fg; val db = (c and 0xFF) - fb
+        val t = 0.06f * 255f
+        val keep = 1f - smoothstep(t, t * 2.5f, kotlin.math.abs(0.3f * dr + 0.59f * dg + 0.11f * db))
+        val mr = md shr 16 and 0xFF; val mg = md shr 8 and 0xFF; val mb = md and 0xFF
+        val e = kotlin.math.abs(0.3f * (mr - pr) + 0.59f * (mg - pg) + 0.11f * (mb - pb))
+        val plain = 1f - smoothstep(t * 0.7f, t * 2f, e)
+        val mix = (lisa * plain).coerceIn(0f, 1f)
+        fun ch(v: Int, d: Int, fv: Int, mv: Int): Int {
+            var o = v + k * d * keep
+            val smooth = mv + (v - fv) * 0.65f
+            o += (smooth - o) * mix
+            o *= lift
+            return (v + (o - v) * m).roundToInt().coerceIn(0, 255)
+        }
+        return (p and -0x1000000) or (ch(pr, dr, fr, mr) shl 16) or (ch(pg, dg, fg, mg) shl 8) or ch(pb, db, fb, mb)
     }
 
     /**
@@ -235,35 +267,110 @@ object Beauty {
         return (p and -0x1000000) or (ch(r, cr) shl 16) or (ch(g, cg) shl 8) or ch(b, cb)
     }
 
-    private fun blush(crop: Bitmap, face: Face, region: Rect, faceW: Float, amount: Float) {
-        if (face.outerLips.isEmpty()) return
+    /**
+     * Centro e raio do blush de cada lado. Com o MediaPipe, a bochecha de
+     * trás (rosto virado) fica menor: o raio não passa da borda do rosto.
+     */
+    private fun cheeks(face: Face, faceW: Float): List<Pair<PointF, Float>> {
+        if (face.mesh && face.cheeks.size == 2) {
+            return face.cheeks.map { c ->
+                val edge = face.oval.minOf { kotlin.math.hypot(it.x - c.x, it.y - c.y) }
+                c to max(faceW * 0.03f, min(faceW * 0.16f, edge * 0.9f))
+            }
+        }
+        if (face.outerLips.isEmpty()) return emptyList()
         val mouth = center(face.outerLips)
-        val canvas = Canvas(crop)
-        for (eye in listOf(face.leftEye, face.rightEye)) {
-            if (eye.isEmpty()) continue
+        return listOf(face.leftEye, face.rightEye).filter { it.isNotEmpty() }.map { eye ->
             val e = center(eye)
             val side = if (e.x < face.box.exactCenterX()) -1f else 1f
-            val cx = e.x + (mouth.x - e.x) * 0.15f + side * faceW * 0.07f - region.left
-            val cy = e.y + (mouth.y - e.y) * 0.5f - region.top
-            val radius = faceW * 0.16f
-            val alpha = (0.22f * amount.coerceIn(0f, 1.6f) * 255).roundToInt()
-            val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                shader = android.graphics.RadialGradient(
-                    cx, cy, radius,
-                    intArrayOf(Color.argb(alpha, Color.red(BLUSH), Color.green(BLUSH), Color.blue(BLUSH)), Color.TRANSPARENT),
-                    floatArrayOf(0.1f, 1f),
-                    android.graphics.Shader.TileMode.CLAMP,
-                )
-            }
-            canvas.drawCircle(cx, cy, radius, paint)
+            PointF(e.x + (mouth.x - e.x) * 0.15f + side * faceW * 0.07f, e.y + (mouth.y - e.y) * 0.5f) to faceW * 0.16f
         }
+    }
+
+    /** Blush nas maçãs do rosto, só onde é pele (nunca no cabelo/fundo). */
+    private fun blush(px: IntArray, rw: Int, rh: Int, skin: FloatArray, face: Face, region: Rect, faceW: Float, amount: Float) {
+        val alpha = 0.22f * amount.coerceIn(0f, 1.6f)
+        val br = Color.red(BLUSH); val bg = Color.green(BLUSH); val bb = Color.blue(BLUSH)
+        for ((c, radius) in cheeks(face, faceW)) {
+            val cx = c.x - region.left
+            val cy = c.y - region.top
+            val x0 = max(0, (cx - radius).toInt()); val x1 = min(rw - 1, (cx + radius).toInt())
+            val y0 = max(0, (cy - radius).toInt()); val y1 = min(rh - 1, (cy + radius).toInt())
+            for (y in y0..y1) for (x in x0..x1) {
+                val i = y * rw + x
+                val m = skin[i]
+                if (m <= 0.004f) continue
+                val d = kotlin.math.hypot(x - cx, y - cy) / radius
+                if (d >= 1f) continue
+                // Igual ao gradiente do iPhone: forte no centro, some na borda.
+                val g = 1f - ((d - 0.1f) / 0.9f).coerceIn(0f, 1f)
+                val a = alpha * g * m
+                val p = px[i]
+                fun ch(v: Int, b: Int) = (v + (b - v) * a).roundToInt().coerceIn(0, 255)
+                px[i] = (p and -0x1000000) or (ch(p shr 16 and 0xFF, br) shl 16) or (ch(p shr 8 and 0xFF, bg) shl 8) or ch(p and 0xFF, bb)
+            }
+        }
+    }
+
+    /**
+     * Pele: formato do rosto × "parece a pele desta pessoa" (cor comparada
+     * com a média das bochechas; luz e sombra não importam). 0–1 por pixel.
+     */
+    private fun skinMask(px: IntArray, shape: IntArray, rw: Int, rh: Int, face: Face, region: Rect, faceW: Float): FloatArray {
+        val out = FloatArray(rw * rh) { (shape[it] and 0xFF) / 255f }
+        // Cor de referência: média de um quadrado em cada bochecha.
+        var sr = 0.0; var sg = 0.0; var sb = 0.0; var n = 0
+        val half = (faceW * 0.05f).toInt()
+        for ((c, _) in cheeks(face, faceW)) {
+            val cx = (c.x - region.left).toInt(); val cy = (c.y - region.top).toInt()
+            for (y in max(0, cy - half)..min(rh - 1, cy + half) step 2) for (x in max(0, cx - half)..min(rw - 1, cx + half) step 2) {
+                val p = px[y * rw + x]
+                sr += (p shr 16 and 0xFF); sg += (p shr 8 and 0xFF); sb += (p and 0xFF); n++
+            }
+        }
+        if (n == 0) return out
+        val yr = ((0.299 * sr + 0.587 * sg + 0.114 * sb) / n / 255).toFloat()
+        val cbr = ((-0.169 * sr - 0.331 * sg + 0.5 * sb) / n / 255).toFloat() / max(yr, 0.04f)
+        val crr = ((0.5 * sr - 0.419 * sg - 0.081 * sb) / n / 255).toFloat() / max(yr, 0.04f)
+        // Calcula numa grade reduzida (rápido) e suaviza a borda.
+        val step = max(1, max(rw, rh) / 480)
+        val gw = (rw + step - 1) / step; val gh = (rh + step - 1) / step
+        val tone = Bitmap.createBitmap(gw, gh, Bitmap.Config.ARGB_8888)
+        val row = IntArray(gw)
+        for (gy in 0 until gh) {
+            for (gx in 0 until gw) {
+                val p = px[min(rh - 1, gy * step) * rw + min(rw - 1, gx * step)]
+                val r = (p shr 16 and 0xFF) / 255f; val g = (p shr 8 and 0xFF) / 255f; val b = (p and 0xFF) / 255f
+                val y = 0.299f * r + 0.587f * g + 0.114f * b
+                val yy = max(y, 0.04f)
+                val cb = (-0.169f * r - 0.331f * g + 0.5f * b) / yy
+                val cr = (0.5f * r - 0.419f * g - 0.081f * b) / yy
+                val d = kotlin.math.hypot(cb - cbr, cr - crr)
+                val k = (1f - smoothstep(0.12f, 0.32f, d)) * smoothstep(0.28f, 0.5f, y / max(yr, 0.04f))
+                val v = (k * 255).roundToInt()
+                row[gx] = Color.rgb(v, v, v)
+            }
+            tone.setPixels(row, 0, gw, 0, gy, gw, 1)
+        }
+        val soft = blurred(tone, max(1f, faceW * 0.004f / step))
+        tone.recycle()
+        val full = Bitmap.createScaledBitmap(soft, rw, rh, true)
+        if (full !== soft) soft.recycle()
+        val t = IntArray(rw * rh)
+        full.getPixels(t, 0, rw, 0, 0, rw, rh)
+        full.recycle()
+        for (i in out.indices) out[i] *= (t[i] and 0xFF) / 255f
+        return out
     }
 
     // MARK: máscaras
 
     private fun skinShape(c: Canvas, p: Paint, face: Face, faceW: Float) {
         p.color = Color.WHITE
-        if (face.oval.size >= 8) {
+        if (face.mesh) {
+            // Contorno do MediaPipe, um pouco para dentro (a borda fica no rosto).
+            c.drawPath(polygon(face.oval, 0.97f), p)
+        } else if (face.oval.size >= 8) {
             // O contorno do ML Kit já inclui a testa; sobe um pouco mais.
             val ctr = center(face.oval)
             val raised = face.oval.map { if (it.y < ctr.y) PointF(it.x, it.y - (ctr.y - it.y) * 0.08f) else it }
@@ -275,8 +382,10 @@ object Beauty {
             )
         }
         p.color = Color.BLACK
-        c.drawPath(polygon(face.leftEye, 1.5f), p)
-        c.drawPath(polygon(face.rightEye, 1.5f), p)
+        // Olhos com os cílios.
+        val eyeScale = if (face.mesh) 1.7f else 1.5f
+        c.drawPath(polygon(face.leftEye, eyeScale), p)
+        c.drawPath(polygon(face.rightEye, eyeScale), p)
         c.drawPath(polygon(face.leftBrow, 1.25f), p)
         c.drawPath(polygon(face.rightBrow, 1.25f), p)
         c.drawPath(polygon(face.outerLips, 1.12f), p)
@@ -284,6 +393,9 @@ object Beauty {
         p.strokeWidth = faceW * 0.04f
         c.drawPath(polygon(face.leftBrow, 1.25f), p)
         c.drawPath(polygon(face.rightBrow, 1.25f), p)
+        p.strokeWidth = faceW * 0.03f
+        c.drawPath(polygon(face.leftEye, eyeScale), p)
+        c.drawPath(polygon(face.rightEye, eyeScale), p)
         p.style = Paint.Style.FILL
     }
 

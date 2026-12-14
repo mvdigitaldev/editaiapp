@@ -29,7 +29,29 @@ object Lips {
         324, 318, 402, 317, 14, 87, 178, 88, 95,
     )
 
-    class Found(val outer: List<PointF>, val inner: List<PointF>, val centerX: Float, val centerY: Float)
+    /** Contorno do rosto (testa ao queixo; acompanha o rosto virado). */
+    val OVAL = intArrayOf(
+        10, 338, 297, 332, 284, 251, 389, 356, 454, 323, 361, 288, 397, 365, 379, 378, 400, 377,
+        152, 148, 176, 149, 150, 136, 172, 58, 132, 93, 234, 127, 162, 21, 54, 103, 67, 109,
+    )
+    val EYE_A = intArrayOf(263, 249, 390, 373, 374, 380, 381, 382, 362, 398, 384, 385, 386, 387, 388, 466)
+    val EYE_B = intArrayOf(33, 7, 163, 144, 145, 153, 154, 155, 133, 173, 157, 158, 159, 160, 161, 246)
+    val BROW_A = intArrayOf(276, 283, 282, 295, 285, 300, 293, 334, 296, 336)
+    val BROW_B = intArrayOf(46, 53, 52, 65, 55, 70, 63, 105, 66, 107)
+    /** Maçãs do rosto (média de dois pontos de cada lado). */
+    val CHEEK_A = intArrayOf(280, 425)
+    val CHEEK_B = intArrayOf(50, 205)
+
+    class Found(
+        val outer: List<PointF>,
+        val inner: List<PointF>,
+        val centerX: Float,
+        val centerY: Float,
+        val oval: List<PointF> = emptyList(),
+        val eyes: List<List<PointF>> = emptyList(),
+        val brows: List<List<PointF>> = emptyList(),
+        val cheeks: List<PointF> = emptyList(),
+    )
 
     @Volatile private var landmarker: FaceLandmarker? = null
     @Volatile private var loadedPath: String? = null
@@ -79,7 +101,17 @@ object Lips {
                 var cx = 0f
                 var cy = 0f
                 for (p in outer) { cx += p.x; cy += p.y }
-                Found(outer, pts(INNER), cx / outer.size, cy / outer.size)
+                fun mid(idx: IntArray): PointF {
+                    val p = pts(idx)
+                    return PointF(p.sumOf { it.x.toDouble() }.toFloat() / p.size, p.sumOf { it.y.toDouble() }.toFloat() / p.size)
+                }
+                Found(
+                    outer, pts(INNER), cx / outer.size, cy / outer.size,
+                    oval = pts(OVAL),
+                    eyes = listOf(pts(EYE_A), pts(EYE_B)),
+                    brows = listOf(pts(BROW_A), pts(BROW_B)),
+                    cheeks = listOf(mid(CHEEK_A), mid(CHEEK_B)),
+                )
             }
         } catch (_: Throwable) {
             emptyList()

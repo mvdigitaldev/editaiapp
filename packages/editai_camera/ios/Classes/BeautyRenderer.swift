@@ -32,12 +32,16 @@ struct FaceGeometry {
   var rightBrow: [CGPoint]
   /// Lábios vieram do MediaPipe (contorno exato).
   var preciseLips = false
+  /// Contorno do rosto do MediaPipe (segue o rosto virado). Vazio sem ele.
+  var oval: [CGPoint] = []
+  /// Centro das maçãs do rosto (MediaPipe). Vazio sem ele.
+  var cheeks: [CGPoint] = []
 
   var width: CGFloat { box.width }
 
   /// Todos os pontos numa lista (para suavizar o tremido entre quadros).
   var allPoints: [CGPoint] {
-    contour + outerLips + innerLips + leftEye + rightEye + leftBrow + rightBrow
+    contour + outerLips + innerLips + leftEye + rightEye + leftBrow + rightBrow + oval + cheeks
   }
 
   func with(points p: [CGPoint], box newBox: CGRect) -> FaceGeometry {
@@ -55,7 +59,9 @@ struct FaceGeometry {
       rightEye: take(rightEye.count),
       leftBrow: take(leftBrow.count),
       rightBrow: take(rightBrow.count),
-      preciseLips: preciseLips)
+      preciseLips: preciseLips,
+      oval: take(oval.count),
+      cheeks: take(cheeks.count))
   }
 
   /// Troca os lábios pelos do MediaPipe do rosto mais perto (se houver).
@@ -72,6 +78,12 @@ struct FaceGeometry {
     copy.outerLips = best.outer
     copy.innerLips = best.inner
     copy.preciseLips = true
+    // Olhos, sobrancelhas, contorno e bochechas do MediaPipe: acompanham o
+    // rosto virado de lado (os do Vision supõem o rosto de frente).
+    if best.oval.count >= 20 { copy.oval = best.oval }
+    if best.eyes.count == 2 { copy.leftEye = best.eyes[0]; copy.rightEye = best.eyes[1] }
+    if best.brows.count == 2 { copy.leftBrow = best.brows[0]; copy.rightBrow = best.brows[1] }
+    if best.cheeks.count == 2 { copy.cheeks = best.cheeks }
     return copy
   }
 
@@ -168,12 +180,16 @@ enum BeautyRenderer {
         .intersection(extent).integral
       guard !region.isEmpty else { continue }
       var local = out
+      // Máscara de pele (como a do Photoshop): formato do rosto × cor da
+      // pele. Tira olhos, cílios, sobrancelhas, boca, narinas, cabelo e fundo.
+      let skin = skinMask(out, face: face, region: region)
       if settings.smooth > 0.01 {
-        local = smoothSkin(local, face: face, region: region, amount: settings.smooth)
+        local = smoothSkin(local, face: face, region: region, amount: settings.smooth, mask: skin)
       }
       if settings.makeup > 0.01 {
         local = makeup(
-          local, face: face, region: region, amount: settings.makeup, lipColor: settings.lipColor)
+          local, face: face, region: region, amount: settings.makeup, lipColor: settings.lipColor,
+          skin: skin)
       }
       out = local.cropped(to: region).composited(over: out)
     }
@@ -181,7 +197,7 @@ enum BeautyRenderer {
   }
 
   private static func smoothSkin(
-    _ image: CIImage, face: FaceGeometry, region: CGRect, amount: Double
+    _ image: CIImage, face: FaceGeometry, region: CGRect, amount: Double, mask: CIImage
   ) -> CIImage {
     // 0–1 é o normal; até 1.6 no topo da barrinha (mais forte).
     let a = CGFloat(max(0, min(1.6, amount)))
@@ -192,28 +208,54 @@ enum BeautyRenderer {
     // Faixa removida: entre o detalhe fino (poros) e o volume do rosto.
     let fine = base.applyingGaussianBlur(sigma: Double(max(0.8, w * 0.0035)))
     let coarse = base.applyingGaussianBlur(sigma: Double(max(3, w * 0.022)))
+    // Pele "lisa": um desfoque médio, misturado onde não há contorno.
+    let mid = base.applyingGaussianBlur(sigma: Double(max(2, w * 0.009)))
 
-    // smooth = imagem + k·(coarse − fine)  (canal alfa fica em 1)
-    let k = min(a, 1.2)
-    let plusCoarse = scaled(coarse, k).applyingFilter(
-      "CIAdditionCompositing", parameters: [kCIInputBackgroundImageKey: base])
-    var smooth = scaled(fine, k).applyingFilter(
-      "CISubtractBlendMode", parameters: [kCIInputBackgroundImageKey: plusCoarse])
-    // Uniformiza um pouco o tom e dá um leve brilho de pele saudável.
+    var smooth: CIImage
+    if let kernel = smoothKernel,
+      let out = kernel.apply(
+        extent: region,
+        arguments: [
+          base, fine, coarse, mid,
+          min(a * 1.1, 1.3),  // quanto da faixa de manchas sai
+          0.06,  // acima disso é contorno (pálpebra, narina, sorriso): fica
+          0.22 * min(a, 1) + 0.4 * extra,  // pele mais lisa
+        ])
+    {
+      smooth = out
+    } else {
+      smooth = mid
+    }
     smooth = smooth.applyingFilter(
-      "CIDissolveTransition",
-      parameters: [kCIInputTargetImageKey: coarse, kCIInputTimeKey: 0.12 * min(a, 1) + 0.25 * extra])
-    smooth = smooth.applyingFilter(
-      "CIExposureAdjust", parameters: [kCIInputEVKey: 0.12 * min(a, 1.3)])
+      "CIExposureAdjust", parameters: [kCIInputEVKey: 0.1 * min(a, 1.3)])
 
-    let mask = skinMask(face: face, region: region)
     return smooth.cropped(to: region).applyingFilter(
       "CIBlendWithMask",
       parameters: [kCIInputBackgroundImageKey: image, kCIInputMaskImageKey: mask])
   }
 
+  /// Pele lisa sem perder contornos: tira as manchas (diferenças pequenas)
+  /// e deixa as bordas fortes (pálpebra, narina, boca) como estão.
+  private static let smoothKernel: CIColorKernel? = CIColorKernel(
+    source: """
+      kernel vec4 editaiSmooth(__sample b, __sample f, __sample c, __sample m,
+                               float k, float t, float s) {
+        vec3 w = vec3(0.3, 0.59, 0.11);
+        vec3 d = c.rgb - f.rgb;
+        float keep = 1.0 - smoothstep(t, t * 2.5, abs(dot(d, w)));
+        vec3 o = b.rgb + k * d * keep;
+        float e = abs(dot(m.rgb - b.rgb, w));
+        float plain = 1.0 - smoothstep(t * 0.7, t * 2.0, e);
+        // Lisa, mas com a textura fina (poros) de volta: não vira plástico.
+        vec3 lisa = m.rgb + (b.rgb - f.rgb) * 0.65;
+        o = mix(o, lisa, clamp(s * plain, 0.0, 1.0));
+        return vec4(clamp(o, 0.0, 1.0), 1.0);
+      }
+      """)
+
   private static func makeup(
-    _ image: CIImage, face: FaceGeometry, region: CGRect, amount: Double, lipColor: CIColor
+    _ image: CIImage, face: FaceGeometry, region: CGRect, amount: Double, lipColor: CIColor,
+    skin: CIImage
   ) -> CIImage {
     let a = CGFloat(max(0, min(1.6, amount)))
     let w = face.width
@@ -246,16 +288,9 @@ enum BeautyRenderer {
         parameters: [kCIInputBackgroundImageKey: out, kCIInputMaskImageKey: mask])
     }
 
-    // Blush nas maçãs do rosto.
-    let mouth = FaceGeometry.center(face.outerLips)
-    for eye in [face.leftEye, face.rightEye] where !eye.isEmpty {
-      let e = FaceGeometry.center(eye)
-      let faceCenterX = face.box.midX
-      let side: CGFloat = e.x < faceCenterX ? -1 : 1
-      let cheek = CGPoint(
-        x: e.x + (mouth.x - e.x) * 0.15 + side * w * 0.07,
-        y: e.y + (mouth.y - e.y) * 0.5)
-      let radius = w * 0.16
+    // Blush nas maçãs do rosto, só onde é pele (nunca no cabelo/fundo).
+    var blush: CIImage?
+    for (cheek, radius) in cheeks(face) {
       let gradient = CIFilter(
         name: "CIRadialGradient",
         parameters: [
@@ -267,7 +302,12 @@ enum BeautyRenderer {
             alpha: 0.22 * a),
           "inputColor1": CIColor(red: 0, green: 0, blue: 0, alpha: 0),
         ])?.outputImage?.cropped(to: region)
-      if let g = gradient { out = g.composited(over: out) }
+      if let g = gradient { blush = blush.map { g.composited(over: $0) } ?? g }
+    }
+    if let blush = blush {
+      out = blush.composited(over: out).applyingFilter(
+        "CIBlendWithMask",
+        parameters: [kCIInputBackgroundImageKey: out, kCIInputMaskImageKey: skin])
     }
     return out
   }
@@ -290,14 +330,107 @@ enum BeautyRenderer {
 
   // MARK: - Máscaras
 
-  /// Pele do rosto: contorno + testa, sem olhos, sobrancelhas e boca.
-  private static func skinMask(face: FaceGeometry, region: CGRect) -> CIImage {
+  /// Centro e raio do blush de cada lado. Com o MediaPipe, a bochecha de
+  /// trás (rosto virado) fica menor: o raio não passa da borda do rosto.
+  private static func cheeks(_ face: FaceGeometry) -> [(CGPoint, CGFloat)] {
     let w = face.width
-    return drawMask(region: region, feather: max(1.5, w * 0.03), opacity: 1) { ctx in
-      // Contorno do queixo (orelha a orelha) + arco da testa por cima.
-      let jaw = face.contour
+    if face.cheeks.count == 2, face.oval.count >= 20 {
+      return face.cheeks.map { c in
+        let edge = face.oval.map { hypot($0.x - c.x, $0.y - c.y) }.min() ?? w
+        return (c, max(w * 0.03, min(w * 0.16, edge * 0.9)))
+      }
+    }
+    let mouth = FaceGeometry.center(face.outerLips)
+    return [face.leftEye, face.rightEye].filter { !$0.isEmpty }.map { eye in
+      let e = FaceGeometry.center(eye)
+      let side: CGFloat = e.x < face.box.midX ? -1 : 1
+      let cheek = CGPoint(
+        x: e.x + (mouth.x - e.x) * 0.15 + side * w * 0.07,
+        y: e.y + (mouth.y - e.y) * 0.5)
+      return (cheek, w * 0.16)
+    }
+  }
+
+  /// Pele do rosto: formato do rosto (sem olhos, sobrancelhas e boca) ×
+  /// "parece a pele desta pessoa" (cor comparada com a das bochechas).
+  private static func skinMask(_ image: CIImage, face: FaceGeometry, region: CGRect) -> CIImage {
+    let shape = faceShapeMask(face: face, region: region)
+    guard let kernel = skinKernel, let reference = skinReference(image, face: face, region: region)
+    else { return shape }
+    let w = face.width
+    // Calcula numa cópia pequena (rápido) e amplia suavizando a borda.
+    let s = min(1, 480 / max(region.width, region.height))
+    let down = CGAffineTransform(translationX: -region.minX, y: -region.minY)
+      .concatenating(CGAffineTransform(scaleX: s, y: s))
+    let small = image.cropped(to: region).transformed(by: down)
+    guard let tone = kernel.apply(extent: small.extent, arguments: [small, reference]) else {
+      return shape
+    }
+    let toneFull = tone.clampedToExtent()
+      .applyingGaussianBlur(sigma: Double(max(0.8, w * 0.004 * s)))
+      .transformed(by: down.inverted())
+      .cropped(to: region)
+    return shape.applyingFilter(
+      "CIMultiplyCompositing", parameters: [kCIInputBackgroundImageKey: toneFull]
+    ).cropped(to: region)
+  }
+
+  /// Cor média da pele (bochechas), como uma imagem de uma cor só.
+  private static func skinReference(_ image: CIImage, face: FaceGeometry, region: CGRect)
+    -> CIImage?
+  {
+    let w = face.width
+    let spots = cheeks(face).map { c, _ in
+      CGRect(x: c.x - w * 0.05, y: c.y - w * 0.05, width: w * 0.1, height: w * 0.1)
+        .intersection(region)
+    }.filter { !$0.isEmpty }
+    let averages = spots.compactMap {
+      // A média sai num pixel em (0, 0).
+      image.applyingFilter("CIAreaAverage", parameters: [kCIInputExtentKey: CIVector(cgRect: $0)])
+        .cropped(to: CGRect(x: 0, y: 0, width: 1, height: 1))
+        .clampedToExtent()
+    }
+    guard let first = averages.first else { return nil }
+    guard averages.count > 1 else { return first }
+    return first.applyingFilter(
+      "CIDissolveTransition", parameters: [kCIInputTargetImageKey: averages[1], kCIInputTimeKey: 0.5])
+  }
+
+  /// 1 = mesma cor da pele (luz e sombra não importam), 0 = outra coisa
+  /// (cabelo, cílios, narinas, olhos, dentes, roupa, fundo).
+  private static let skinKernel: CIColorKernel? = CIColorKernel(
+    source: """
+      kernel vec4 editaiSkin(__sample p, __sample r) {
+        float y = dot(p.rgb, vec3(0.299, 0.587, 0.114));
+        vec2 c = vec2(dot(p.rgb, vec3(-0.169, -0.331, 0.5)), dot(p.rgb, vec3(0.5, -0.419, -0.081)));
+        float yr = dot(r.rgb, vec3(0.299, 0.587, 0.114));
+        vec2 cr = vec2(dot(r.rgb, vec3(-0.169, -0.331, 0.5)), dot(r.rgb, vec3(0.5, -0.419, -0.081)));
+        float d = distance(c / max(y, 0.04), cr / max(yr, 0.04));
+        float tone = 1.0 - smoothstep(0.12, 0.32, d);
+        float lit = smoothstep(0.28, 0.5, y / max(yr, 0.04));
+        float k = tone * lit;
+        return vec4(k, k, k, 1.0);
+      }
+      """)
+
+  /// Formato do rosto: contorno + testa, sem olhos, sobrancelhas e boca.
+  private static func faceShapeMask(face: FaceGeometry, region: CGRect) -> CIImage {
+    let w = face.width
+    let precise = face.oval.count >= 20
+    return drawMask(region: region, feather: max(1.5, w * (precise ? 0.012 : 0.03)), opacity: 1) {
+      ctx in
       let path = CGMutablePath()
-      if jaw.count >= 5 {
+      if precise {
+        // Contorno do MediaPipe, um pouco para dentro (a borda fica no rosto).
+        let c = FaceGeometry.center(face.oval)
+        path.addLines(
+          between: face.oval.map {
+            CGPoint(x: c.x + ($0.x - c.x) * 0.97, y: c.y + ($0.y - c.y) * 0.97)
+          })
+        path.closeSubpath()
+      } else if face.contour.count >= 5 {
+        // Contorno do queixo (orelha a orelha) + arco da testa por cima.
+        let jaw = face.contour
         path.addLines(between: jaw)
         let first = jaw.first!, last = jaw.last!
         let top = face.box.maxY + face.box.height * 0.18
@@ -314,11 +447,12 @@ enum BeautyRenderer {
       ctx.setFillColor(gray: 1, alpha: 1)
       ctx.fillPath()
 
-      // Mantém nítidos: olhos, sobrancelhas e boca.
-      fill(ctx, face.leftEye, scale: 1.5, gray: 0)
-      fill(ctx, face.rightEye, scale: 1.5, gray: 0)
-      fill(ctx, face.leftBrow, scale: 1.25, gray: 0, minThickness: w * 0.05)
-      fill(ctx, face.rightBrow, scale: 1.25, gray: 0, minThickness: w * 0.05)
+      // Mantém nítidos: olhos (com os cílios), sobrancelhas e boca.
+      let eyeScale: CGFloat = precise ? 1.7 : 1.5
+      fill(ctx, face.leftEye, scale: eyeScale, gray: 0, minThickness: w * 0.035)
+      fill(ctx, face.rightEye, scale: eyeScale, gray: 0, minThickness: w * 0.035)
+      fill(ctx, face.leftBrow, scale: 1.3, gray: 0, minThickness: w * 0.05)
+      fill(ctx, face.rightBrow, scale: 1.3, gray: 0, minThickness: w * 0.05)
       fill(ctx, face.outerLips, scale: 1.12, gray: 0)
     }
   }

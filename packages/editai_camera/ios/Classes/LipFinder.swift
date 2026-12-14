@@ -22,10 +22,28 @@ final class LipFinder {
     324, 318, 402, 317, 14, 87, 178, 88, 95,
   ]
 
+  /// Contorno do rosto (da testa ao queixo, acompanha o rosto virado).
+  static let oval = [
+    10, 338, 297, 332, 284, 251, 389, 356, 454, 323, 361, 288, 397, 365, 379, 378, 400, 377,
+    152, 148, 176, 149, 150, 136, 172, 58, 132, 93, 234, 127, 162, 21, 54, 103, 67, 109,
+  ]
+  static let eyeA = [263, 249, 390, 373, 374, 380, 381, 382, 362, 398, 384, 385, 386, 387, 388, 466]
+  static let eyeB = [33, 7, 163, 144, 145, 153, 154, 155, 133, 173, 157, 158, 159, 160, 161, 246]
+  static let browA = [276, 283, 282, 295, 285, 300, 293, 334, 296, 336]
+  static let browB = [46, 53, 52, 65, 55, 70, 63, 105, 66, 107]
+  /// Maçãs do rosto (média de dois pontos de cada lado).
+  static let cheekA = [280, 425]
+  static let cheekB = [50, 205]
+
+  /// Pontos do rosto do MediaPipe, em pixels do Core Image.
   struct Lips {
     var outer: [CGPoint]
     var inner: [CGPoint]
     var center: CGPoint
+    var oval: [CGPoint] = []
+    var eyes: [[CGPoint]] = []
+    var brows: [[CGPoint]] = []
+    var cheeks: [CGPoint] = []
   }
 
   private let lock = NSLock()
@@ -93,7 +111,12 @@ final class LipFinder {
         }
       }
       let o = pts(Self.outer)
-      return Lips(outer: o, inner: pts(Self.inner), center: FaceGeometry.center(o))
+      return Lips(
+        outer: o, inner: pts(Self.inner), center: FaceGeometry.center(o),
+        oval: pts(Self.oval),
+        eyes: [pts(Self.eyeA), pts(Self.eyeB)],
+        brows: [pts(Self.browA), pts(Self.browB)],
+        cheeks: [FaceGeometry.center(pts(Self.cheekA)), FaceGeometry.center(pts(Self.cheekB))])
     }
   }
 }
