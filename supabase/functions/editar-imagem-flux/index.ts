@@ -22,6 +22,7 @@ import {
   buildOptimizerUserMessage,
   ensureSubjectPreservation,
 } from "../_shared/flux_prompt_optimizer.ts";
+import { manualFidelityPhrases } from "../_shared/fidelity_prompt.ts";
 
 const OPENAI_API_URL = "https://api.openai.com/v1";
 const EDIT_INPUTS_BUCKET = "edit-inputs";
@@ -199,6 +200,9 @@ Focus on relevant FLUX official documentation, especially:
     imageContext,
     translatedUserPrompt: translated,
   });
+  // A FLUX desbota as cores e tira óculos sem ninguém pedir (ver fidelity_prompt.ts).
+  const fidelity = manualFidelityPhrases(translated, intent);
+  if (fidelity) improvedPrompt = `${improvedPrompt.trim()} ${fidelity}`;
 
   return { improvedPrompt, intent, avgSimilarity, matchedIds };
 }

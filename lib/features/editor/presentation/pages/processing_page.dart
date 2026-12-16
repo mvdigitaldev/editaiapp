@@ -6,8 +6,9 @@ import 'package:lottie/lottie.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 
 import '../../../../core/theme/app_colors.dart';
-import '../../../../core/theme/app_text_styles.dart';
+import '../../../../core/theme/brand_visual.dart';
 import '../../../../core/widgets/app_bottom_nav.dart';
+import '../../../../core/widgets/brand_blue_wash.dart';
 import '../../../dashboard/presentation/providers/dashboard_provider.dart';
 import '../../../gallery/presentation/providers/gallery_provider.dart';
 import '../../../subscription/presentation/providers/credits_usage_provider.dart';
@@ -195,200 +196,211 @@ class _ProcessingPageState extends ConsumerState<ProcessingPage>
 
   @override
   Widget build(BuildContext context) {
-    final isDark = Theme.of(context).brightness == Brightness.dark;
+    // A tela de espera é sempre azul-marinho, como o resto do app.
+    const onSurface = Colors.white;
+    final working = !_hasError && !_hasFinished;
 
     return Scaffold(
-      backgroundColor: isDark ? AppColors.backgroundDark : Colors.white,
+      backgroundColor: BrandVisual.navy,
+      extendBodyBehindAppBar: true,
       appBar: AppBar(
         backgroundColor: Colors.transparent,
+        surfaceTintColor: Colors.transparent,
         elevation: 0,
         scrolledUnderElevation: 0,
+        forceMaterialTransparency: true,
         leading: IconButton(
-          icon: Icon(
+          icon: const Icon(
             Icons.arrow_back_ios_new_rounded,
             size: 20,
-            color: isDark ? AppColors.textLight : AppColors.textPrimary,
+            color: onSurface,
           ),
           onPressed: _goBackToHome,
         ),
-        centerTitle: true,
-        title: Text(
-          'Estamos editando sua foto',
-          style: AppTextStyles.labelLarge.copyWith(
-            color: isDark ? AppColors.textLight : AppColors.textPrimary,
-            fontWeight: FontWeight.w700,
-            fontSize: 16,
-          ),
-        ),
       ),
-      body: SafeArea(
-        top: false,
-        child: Padding(
-          padding: const EdgeInsets.fromLTRB(28, 8, 28, 24),
-          child: Column(
-            children: [
-              const Spacer(flex: 2),
-              Image.asset(
-                'assets/illustrations/processing_illustration.png',
-                height: 200,
-                fit: BoxFit.contain,
-                errorBuilder: (_, __, ___) => SizedBox(
-                  width: 180,
-                  height: 180,
-                  child: Lottie.asset(
-                    'assets/animations/cloud_robotics_abstract.json',
-                    fit: BoxFit.contain,
-                    repeat: true,
-                    errorBuilder: (context, error, stackTrace) => Container(
+      body: Stack(
+        children: [
+          const Positioned.fill(child: BrandBlueWash(isDark: true)),
+          SafeArea(
+            child: Padding(
+              padding: const EdgeInsets.fromLTRB(28, kToolbarHeight, 28, 24),
+              child: Column(
+                children: [
+                  const Spacer(),
+                  if (_hasError)
+                    Container(
                       width: 120,
                       height: 120,
                       decoration: BoxDecoration(
-                        color: AppColors.primary.withValues(alpha: 0.1),
+                        color: AppColors.error.withValues(alpha: 0.12),
                         shape: BoxShape.circle,
                       ),
                       child: const Icon(
-                        Icons.auto_awesome,
+                        Icons.error_outline_rounded,
                         size: 60,
-                        color: AppColors.primary,
+                        color: AppColors.error,
+                      ),
+                    )
+                  else
+                    LayoutBuilder(
+                      builder: (context, constraints) {
+                        final width = constraints.maxWidth.clamp(0.0, 380.0);
+                        return SizedBox(
+                          width: width,
+                          height: width * 420 / 480,
+                          child: Lottie.asset(
+                            'assets/animations/editai_fabiano_ia.json',
+                            fit: BoxFit.contain,
+                            repeat: true,
+                            // Para assim que a edição termina.
+                            animate: working,
+                            errorBuilder: (_, __, ___) => const Icon(
+                              Icons.auto_awesome,
+                              size: 80,
+                              color: BrandVisual.blue,
+                            ),
+                          ),
+                        );
+                      },
+                    ),
+                  const SizedBox(height: 24),
+                  Text(
+                    _hasError
+                        ? 'Não foi possível concluir'
+                        : 'Sua foto está ganhando vida! ✨',
+                    style: BrandVisual.title(size: 26, color: onSurface),
+                    textAlign: TextAlign.center,
+                  ),
+                  const SizedBox(height: 10),
+                  Text(
+                    _hasError
+                        ? (_errorMessage ??
+                            'Não foi possível concluir esta edição.')
+                        : 'Nossa inteligência artificial está preparando sua '
+                            'foto. Em alguns instantes, ela estará pronta!',
+                    style: BrandVisual.text(
+                      size: 15,
+                      color: _hasError
+                          ? AppColors.error
+                          : onSurface.withValues(alpha: 0.75),
+                    ),
+                    textAlign: TextAlign.center,
+                  ),
+                  if (working) ...[
+                    const SizedBox(height: 22),
+                    _RotatingStatus(isLongRunning: _isLongRunning),
+                  ],
+                  const Spacer(),
+                  if (_hasError) ...[
+                    SizedBox(
+                      width: double.infinity,
+                      height: 52,
+                      child: OutlinedButton(
+                        onPressed: _openEditDetail,
+                        style: OutlinedButton.styleFrom(
+                          foregroundColor: onSurface,
+                          side: BorderSide(
+                            color: onSurface.withValues(alpha: 0.4),
+                          ),
+                          shape: RoundedRectangleBorder(
+                            borderRadius: BorderRadius.circular(28),
+                          ),
+                        ),
+                        child: const Text('Ver detalhes da edição'),
                       ),
                     ),
-                  ),
-                ),
-              ),
-              const SizedBox(height: 32),
-              Text(
-                _hasError
-                    ? 'Não foi possível concluir'
-                    : 'Aguarde um momento',
-                style: AppTextStyles.headingMedium.copyWith(
-                  color: isDark ? AppColors.textLight : AppColors.textPrimary,
-                  fontWeight: FontWeight.w800,
-                  fontSize: 26,
-                ),
-                textAlign: TextAlign.center,
-              ),
-              const SizedBox(height: 10),
-              Text(
-                _hasError
-                    ? (_errorMessage ??
-                        'Não foi possível concluir esta edição.')
-                    : 'Sua foto fica pronta em alguns segundos. Você pode sair e continuar usando o app.',
-                style: AppTextStyles.bodyMedium.copyWith(
-                  color: _hasError
-                      ? AppColors.error
-                      : (isDark
-                          ? AppColors.textTertiary
-                          : AppColors.textSecondary),
-                  height: 1.4,
-                ),
-                textAlign: TextAlign.center,
-              ),
-              if (!_hasError) ...[
-                const SizedBox(height: 24),
-                ClipRRect(
-                  borderRadius: BorderRadius.circular(999),
-                  child: LinearProgressIndicator(
-                    minHeight: 10,
-                    backgroundColor: isDark
-                        ? AppColors.primary.withValues(alpha: 0.15)
-                        : const Color(0xFFE8F0FE),
-                    valueColor: const AlwaysStoppedAnimation<Color>(
-                      AppColors.primary,
-                    ),
-                  ),
-                ),
-                const SizedBox(height: 12),
-                Text(
-                  _isLongRunning
-                      ? 'Ainda processando… está demorando um pouco mais'
-                      : 'Processando...',
-                  style: AppTextStyles.labelMedium.copyWith(
-                    color: AppColors.primary,
-                    fontWeight: FontWeight.w600,
-                  ),
-                ),
-                const SizedBox(height: 20),
-                Container(
-                  padding: const EdgeInsets.symmetric(
-                    horizontal: 16,
-                    vertical: 10,
-                  ),
-                  decoration: BoxDecoration(
-                    color: isDark
-                        ? AppColors.primary.withValues(alpha: 0.12)
-                        : const Color(0xFFEAF2FF),
-                    borderRadius: BorderRadius.circular(999),
-                  ),
-                  child: Row(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      const Icon(
-                        Icons.verified_user_rounded,
-                        size: 18,
-                        color: AppColors.primary,
-                      ),
-                      const SizedBox(width: 8),
-                      Text(
-                        'Sua foto está segura.',
-                        style: AppTextStyles.labelMedium.copyWith(
-                          color: isDark
-                              ? AppColors.textLight
-                              : AppColors.textPrimary,
-                          fontWeight: FontWeight.w600,
+                    const SizedBox(height: 12),
+                  ],
+                  SizedBox(
+                    width: double.infinity,
+                    height: 56,
+                    child: ElevatedButton(
+                      onPressed: _goBackToHome,
+                      style: ElevatedButton.styleFrom(
+                        backgroundColor: BrandVisual.blue,
+                        foregroundColor: Colors.white,
+                        elevation: 0,
+                        shape: RoundedRectangleBorder(
+                          borderRadius: BorderRadius.circular(28),
                         ),
                       ),
-                    ],
-                  ),
-                ),
-              ],
-              const Spacer(flex: 3),
-              if (_hasError) ...[
-                SizedBox(
-                  width: double.infinity,
-                  height: 52,
-                  child: OutlinedButton(
-                    onPressed: _openEditDetail,
-                    child: const Text('Ver detalhes da edição'),
-                  ),
-                ),
-                const SizedBox(height: 12),
-              ],
-              SizedBox(
-                width: double.infinity,
-                height: 56,
-                child: ElevatedButton(
-                  onPressed: _goBackToHome,
-                  style: ElevatedButton.styleFrom(
-                    backgroundColor: AppColors.primary,
-                    foregroundColor: Colors.white,
-                    elevation: 0,
-                    shape: RoundedRectangleBorder(
-                      borderRadius: BorderRadius.circular(28),
+                      child: Text(
+                        _hasError ? 'Voltar' : 'Continuar usando o app',
+                        style: BrandVisual.title(size: 16, color: Colors.white),
+                      ),
                     ),
                   ),
-                  child: Row(
-                    children: [
-                      const Spacer(),
-                      Text(
-                        _hasError ? 'Voltar' : 'Continuar no app',
-                        style: AppTextStyles.labelLarge.copyWith(
-                          color: Colors.white,
-                          fontWeight: FontWeight.w700,
-                          fontSize: 16,
-                        ),
-                      ),
-                      const Spacer(),
-                      const Icon(
-                        Icons.chevron_right_rounded,
-                        color: Colors.white,
-                      ),
-                    ],
-                  ),
-                ),
+                ],
               ),
-            ],
+            ),
           ),
+        ],
+      ),
+    );
+  }
+}
+
+/// Mensagens que se revezam enquanto a edição roda. Sem porcentagem: o
+/// servidor não informa progresso, então não inventamos números.
+class _RotatingStatus extends StatefulWidget {
+  const _RotatingStatus({required this.isLongRunning});
+
+  final bool isLongRunning;
+
+  @override
+  State<_RotatingStatus> createState() => _RotatingStatusState();
+}
+
+class _RotatingStatusState extends State<_RotatingStatus> {
+  static const _messages = [
+    'Analisando sua foto…',
+    'Trabalhando na sua edição…',
+    'Preparando o resultado…',
+  ];
+  int _index = 0;
+  Timer? _timer;
+
+  @override
+  void initState() {
+    super.initState();
+    _timer = Timer.periodic(const Duration(milliseconds: 3200), (_) {
+      if (!mounted) return;
+      setState(() => _index = (_index + 1) % _messages.length);
+    });
+  }
+
+  @override
+  void dispose() {
+    _timer?.cancel();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final text = widget.isLongRunning
+        ? 'Está levando um pouco mais que o normal, mas já já fica pronta…'
+        : _messages[_index];
+    return AnimatedSwitcher(
+      duration: const Duration(milliseconds: 500),
+      transitionBuilder: (child, animation) => FadeTransition(
+        opacity: animation,
+        child: SlideTransition(
+          position: Tween<Offset>(
+            begin: const Offset(0, 0.25),
+            end: Offset.zero,
+          ).animate(animation),
+          child: child,
         ),
+      ),
+      child: Text(
+        text,
+        key: ValueKey(text),
+        style: BrandVisual.text(
+          size: 15,
+          weight: FontWeight.w700,
+          color: BrandVisual.blue,
+        ),
+        textAlign: TextAlign.center,
       ),
     );
   }

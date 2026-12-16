@@ -5,10 +5,12 @@ import 'dart:io';
 import 'package:firebase_core/firebase_core.dart';
 import 'package:firebase_messaging/firebase_messaging.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_local_notifications/flutter_local_notifications.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 
 import '../../firebase_options.dart';
+
 
 @pragma('vm:entry-point')
 Future<void> _firebaseMessagingBackgroundHandler(RemoteMessage message) async {
@@ -18,7 +20,7 @@ Future<void> _firebaseMessagingBackgroundHandler(RemoteMessage message) async {
   debugPrint('[Editai] Mensagem em background: ${message.messageId}');
 }
 
-class NotificationService {
+class NotificationService with WidgetsBindingObserver {
   static final NotificationService _instance = NotificationService._internal();
   factory NotificationService() => _instance;
   NotificationService._internal();
@@ -33,6 +35,12 @@ class NotificationService {
   StreamSubscription<RemoteMessage>? _foregroundSubscription;
   StreamSubscription<RemoteMessage>? _backgroundSubscription;
   final Set<String> _processedMessages = {};
+
+  /// iOS: o AppDelegate guarda o toque na notificação e avisa por este canal
+  /// (com o app em cenas, o firebase_messaging não entrega o toque ao Dart).
+  static const MethodChannel _pushTapChannel = MethodChannel('editai/push_tap');
+  String? _lastTapKey;
+  DateTime? _lastTapAt;
 
   static const String _channelId = 'editaiapp_notifications';
   static const String _channelName = 'Editai Notificacoes';
@@ -49,7 +57,12 @@ class NotificationService {
     _navigatorKey = key;
   }
 
-  Future<void> initialize() async {
+  Future<void>? _initializing;
+
+  /// Uma inicialização só, mesmo chamada do main e do login ao mesmo tempo.
+  Future<void> initialize() => _initializing ??= _initialize();
+
+  Future<void> _initialize() async {
     if (_initialized) return;
 
     try {
@@ -71,7 +84,7 @@ class NotificationService {
 
       try {
         await _getAndSaveToken();
-      } catch (_) {
+      } catch (e) {
         try {
           final token = await _firebaseMessaging?.getToken();
           if (token != null && token.isNotEmpty) _currentToken = token;
@@ -79,6 +92,14 @@ class NotificationService {
       }
 
       _messaging.onTokenRefresh.listen(_saveTokenToSupabase);
+      if (Platform.isIOS) {
+        _pushTapChannel.setMethodCallHandler((call) async {
+          if (call.method == 'tapped') await _consumePendingTap();
+        });
+        WidgetsBinding.instance.addObserver(this);
+        // Toque que abriu o app fechado.
+        unawaited(_consumePendingTap());
+      }
       _initialized = true;
       debugPrint('[Editai] NotificationService inicializado');
     } catch (e, st) {
@@ -143,9 +164,22 @@ class NotificationService {
         FirebaseMessaging.onMessage.listen(_handleForegroundMessage);
     _backgroundSubscription =
         FirebaseMessaging.onMessageOpenedApp.listen(_handleBackgroundMessage);
-    final initialMessage = await _messaging.getInitialMessage();
-    if (initialMessage != null) _handleBackgroundMessage(initialMessage);
     FirebaseMessaging.onBackgroundMessage(_firebaseMessagingBackgroundHandler);
+    // No iOS com cenas (FlutterSceneDelegate), getInitialMessage pode nunca
+    // responder. Antes isso travava aqui e o aparelho nunca cadastrava o token
+    // de push. Agora roda à parte, com limite de tempo.
+    unawaited(_handleInitialMessage());
+  }
+
+  Future<void> _handleInitialMessage() async {
+    try {
+      final initialMessage = await _messaging
+          .getInitialMessage()
+          .timeout(const Duration(seconds: 5));
+      if (initialMessage != null) _handleBackgroundMessage(initialMessage);
+    } catch (_) {
+      // Sem resposta no iOS com cenas: o toque vem pelo AppDelegate.
+    }
   }
 
   Future<void> _getAndSaveToken() async {
@@ -198,6 +232,26 @@ class NotificationService {
     }
   }
 
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed) unawaited(_consumePendingTap());
+  }
+
+  Future<void> _consumePendingTap() async {
+    try {
+      final raw = await _pushTapChannel.invokeMethod<Map<Object?, Object?>>(
+        'takePendingTap',
+      );
+      if (raw == null || raw.isEmpty) return;
+      final data = <String, dynamic>{
+        for (final e in raw.entries) '${e.key}': e.value,
+      };
+      _processNotificationDeepLink(data);
+    } catch (e) {
+      debugPrint('[Editai] Erro ao ler toque na notificação: $e');
+    }
+  }
+
   void _handleForegroundMessage(RemoteMessage message) {
     final messageId = message.messageId ?? message.hashCode.toString();
     if (_processedMessages.contains(messageId)) return;
@@ -207,6 +261,8 @@ class NotificationService {
           _processedMessages.take(_processedMessages.length - 100).toList();
       _processedMessages.removeAll(toRemove);
     }
+    // No iOS o próprio sistema mostra o aviso (AppDelegate.willPresent).
+    if (Platform.isIOS) return;
     _showLocalNotification(message);
   }
 
@@ -267,23 +323,39 @@ class NotificationService {
   }
 
   void _processNotificationDeepLink(Map<String, dynamic> data) {
+    unawaited(_openNotificationRoute(data));
+  }
+
+  /// Abre a tela da notificação (ex.: a imagem editada). Com o app recém-aberto
+  /// pelo toque, espera o app e o login ficarem prontos antes de navegar.
+  Future<void> _openNotificationRoute(Map<String, dynamic> data) async {
     try {
       final route = _resolveNotificationRoute(data);
       if (route == null || route.isEmpty) return;
-      final key = _navigatorKey;
-      if (key?.currentState == null) return;
-      Future.delayed(const Duration(milliseconds: 500), () {
-        try {
-          key?.currentState?.pushNamed(
-            route,
-            arguments: _buildNotificationArguments(route, data),
-          );
-        } catch (e) {
-          debugPrint('[Editai] Erro ao navegar para $route: $e');
-        }
-      });
+
+      // O mesmo toque pode chegar por dois caminhos (Firebase e AppDelegate).
+      final tapKey = '$route|${data['edit_id'] ?? data['ticket_id'] ?? ''}';
+      final now = DateTime.now();
+      if (_lastTapKey == tapKey &&
+          _lastTapAt != null &&
+          now.difference(_lastTapAt!) < const Duration(seconds: 10)) {
+        return;
+      }
+      _lastTapKey = tapKey;
+      _lastTapAt = now;
+
+      for (var i = 0; i < 40; i++) {
+        final ready = _navigatorKey?.currentState != null &&
+            Supabase.instance.client.auth.currentUser != null;
+        if (ready) break;
+        await Future.delayed(const Duration(milliseconds: 250));
+      }
+      final nav = _navigatorKey?.currentState;
+      if (nav == null) return;
+      await Future.delayed(const Duration(milliseconds: 600));
+      nav.pushNamed(route, arguments: _buildNotificationArguments(route, data));
     } catch (e) {
-      debugPrint('[Editai] Erro ao processar deep link: $e');
+      debugPrint('[Editai] Erro ao abrir notificação: $e');
     }
   }
 

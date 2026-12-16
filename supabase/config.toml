@@ -46,3 +46,6 @@ verify_jwt = false
 
 [functions.notify-edit-terminal]
 verify_jwt = false
+
+[functions.editar-imagem-atalho]
+verify_jwt = false

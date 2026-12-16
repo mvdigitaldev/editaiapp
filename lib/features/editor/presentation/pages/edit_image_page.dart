@@ -15,7 +15,11 @@ import '../../../../core/widgets/prompt_input_field.dart';
 import '../../../../core/widgets/upload_area.dart';
 import '../../../subscription/presentation/pro_plan_invite.dart';
 import '../../../subscription/presentation/providers/credits_usage_provider.dart';
+import '../../data/atalhos_ia_datasource.dart';
+import '../../domain/atalho_ia.dart';
+import '../utils/atalho_submission.dart';
 import '../utils/edit_submission_helpers.dart';
+import '../widgets/atalhos_ia_widgets.dart';
 
 class EditImagePage extends ConsumerStatefulWidget {
   const EditImagePage({super.key, this.initialImagePath});
@@ -32,9 +36,89 @@ class _EditImagePageState extends ConsumerState<EditImagePage> {
   final _promptController = TextEditingController();
   bool _isLoading = false;
 
+  /// Roda uma edição pronta (do card "Quero esse" ou do comando /natal).
+  Future<void> _runAtalho(
+    AtalhoIa atalho, {
+    String notes = '',
+    bool askFirst = true,
+  }) async {
+    if (_isLoading) return;
+    _hideKeyboard();
+    var paths = <String>[if (_selectedImagePath != null) _selectedImagePath!];
+    if (askFirst || paths.length < atalho.minImages) {
+      final req = await showAtalhoSheet(
+        context,
+        atalho: atalho,
+        currentImagePath: _selectedImagePath,
+        initialNotes: notes,
+      );
+      // Ao fechar o painel, o Flutter devolve o foco ao campo do pedido e o
+      // teclado voltaria; fecha de novo.
+      _hideKeyboard();
+      if (req == null || !mounted) return;
+      paths = req.imagePaths;
+      notes = req.notes;
+      if (!atalho.isMultiImage && paths.isNotEmpty) {
+        setState(() => _selectedImagePath = paths.first);
+      }
+    }
+    setState(() => _isLoading = true);
+    final ok = await submitAtalhoEdit(
+      context,
+      ref,
+      atalho: atalho,
+      imagePaths: paths,
+      notes: notes,
+    );
+    if (!ok && mounted) setState(() => _isLoading = false);
+  }
+
+  void _pickSlashSuggestion(AtalhoIa atalho) {
+    final text = '${atalho.command} ';
+    _promptController.value = TextEditingValue(
+      text: text,
+      selection: TextSelection.collapsed(offset: text.length),
+    );
+  }
+
+  void _hideKeyboard() {
+    FocusManager.instance.primaryFocus?.unfocus();
+    // Pega também o foco que volta sozinho depois de fechar um painel.
+    WidgetsBinding.instance.addPostFrameCallback(
+      (_) => FocusManager.instance.primaryFocus?.unfocus(),
+    );
+  }
+
   Future<void> _handleGenerate() async {
     final prompt = _promptController.text.trim();
-    if (_selectedImagePath == null || prompt.isEmpty || _isLoading) return;
+    if (_isLoading) return;
+    _hideKeyboard();
+
+    // "/natal" ou "/trocarcenario na neve": edição pronta, sem reescrever o pedido.
+    final slash = SlashCommand.parse(prompt);
+    if (slash != null) {
+      final List<AtalhoIa> all = ref.read(atalhosIaProvider).valueOrNull ??
+          await ref.read(atalhosIaProvider.future);
+      if (!mounted) return;
+      final atalho = findAtalhoByCommand(all, slash.key);
+      if (atalho == null) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text(
+                'Não existe a edição pronta /${slash.key}. Escolha uma da lista.'),
+          ),
+        );
+        return;
+      }
+      await _runAtalho(
+        atalho,
+        notes: slash.rest,
+        askFirst: atalho.isMultiImage || _selectedImagePath == null,
+      );
+      return;
+    }
+
+    if (_selectedImagePath == null || prompt.isEmpty) return;
 
     final plansOn = ref.read(enablePlansProvider).valueOrNull == true;
     final creditsAsync = ref.read(creditsUsageProvider);
@@ -176,14 +260,16 @@ class _EditImagePageState extends ConsumerState<EditImagePage> {
         body: Stack(
           children: [
             Positioned.fill(child: BrandBlueWash(isDark: isDark)),
+            // Com extendBodyBehindAppBar, o SafeArea já desconta a barra do
+            // título: somar kToolbarHeight de novo deixava um vão grande em cima.
             SafeArea(
               child: Padding(
-                padding: const EdgeInsets.only(top: kToolbarHeight),
+                padding: EdgeInsets.zero,
                 child: Column(
                   children: [
                     Expanded(
                       child: SingleChildScrollView(
-                        padding: const EdgeInsets.all(24),
+                        padding: const EdgeInsets.fromLTRB(24, 8, 24, 24),
                         child: Column(
                           crossAxisAlignment: CrossAxisAlignment.start,
                           children: [
@@ -194,27 +280,53 @@ class _EditImagePageState extends ConsumerState<EditImagePage> {
                               },
                               title: 'Selecione uma imagem',
                               subtitle: 'Toque para carregar',
+                              // Baixo, para as edições prontas começarem na
+                              // metade da tela.
+                              compact: true,
                             ),
-                            const SizedBox(height: 24),
+                            const SizedBox(height: 16),
                             Text(
                               'Descreva o que gostaria de fazer:',
                               style:
                                   BrandVisual.title(size: 18, color: onSurface),
                             ),
+                            const SizedBox(height: 2),
+                            Text(
+                              'Ou digite / para ver as edições prontas.',
+                              style: BrandVisual.text(
+                                size: 13,
+                                color: onSurface.withValues(alpha: 0.65),
+                              ),
+                            ),
+                            // As sugestões ficam acima do campo: embaixo, o
+                            // teclado cobre e a pessoa não vê nada.
+                            ValueListenableBuilder<TextEditingValue>(
+                              valueListenable: _promptController,
+                              builder: (context, value, _) => SlashSuggestions(
+                                text: value.text,
+                                isDark: isDark,
+                                onPick: _pickSlashSuggestion,
+                              ),
+                            ),
                             const SizedBox(height: 8),
                             PromptInputField(
                               controller: _promptController,
-                              maxLines: 4,
+                              maxLines: 2,
                               hintText:
                                   'Por exemplo: troque o fundo da foto por uma paisagem com pôr do sol',
                               micCaption: 'se preferir, peça por áudio',
+                            ),
+                            const SizedBox(height: 18),
+                            AtalhosGallery(
+                              isDark: isDark,
+                              onChoose: (a) => _runAtalho(a),
                             ),
                           ],
                         ),
                       ),
                     ),
                     Padding(
-                      padding: const EdgeInsets.fromLTRB(24, 8, 24, 24),
+                      padding: const EdgeInsets.fromLTRB(24, 6, 24, 8),
                       child: Consumer(
                         builder: (context, ref, _) {
                           final plansOn =

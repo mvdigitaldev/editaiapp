@@ -26,6 +26,31 @@ export interface BflInitJobPayload {
   width: number;
   height: number;
   enqueued_at: string;
+  /** Parâmetros extras da BFL (atalhos de IA): seed, safety_tolerance, disable_pup. */
+  bfl_params?: BflExtraParams;
+}
+
+export interface BflExtraParams {
+  seed?: number;
+  safety_tolerance?: number;
+  disable_pup?: boolean;
+}
+
+/** Só deixa passar parâmetros conhecidos e dentro dos limites da FLUX.2 [pro]. */
+export function sanitizeBflExtraParams(raw: unknown): BflExtraParams | undefined {
+  if (!raw || typeof raw !== "object") return undefined;
+  const src = raw as Record<string, unknown>;
+  const out: BflExtraParams = {};
+  if (typeof src.seed === "number" && Number.isInteger(src.seed) && src.seed >= 0) {
+    out.seed = src.seed;
+  }
+  if (typeof src.safety_tolerance === "number") {
+    out.safety_tolerance = Math.max(0, Math.min(5, Math.round(src.safety_tolerance)));
+  }
+  if (typeof src.disable_pup === "boolean") {
+    out.disable_pup = src.disable_pup;
+  }
+  return Object.keys(out).length > 0 ? out : undefined;
 }
 
 export async function enforceBflUserJobLimit(

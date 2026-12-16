@@ -7,6 +7,7 @@ import 'package:supabase_flutter/supabase_flutter.dart';
 import 'package:intl/intl.dart';
 import 'package:intl/date_symbol_data_local.dart';
 import 'package:firebase_core/firebase_core.dart';
+import 'core/navigation/keyboard_dismiss_observer.dart';
 import 'core/config/app_config.dart';
 import 'core/navigation/app_navigator.dart';
 import 'core/services/notification_service.dart';
@@ -185,6 +186,7 @@ class MyApp extends ConsumerWidget {
         );
       },
       navigatorKey: navigatorKey,
+      navigatorObservers: [KeyboardDismissObserver()],
       title: AppConfig.appName,
       theme: AppTheme.lightTheme,
       darkTheme: AppTheme.darkTheme,

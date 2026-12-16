@@ -10,12 +10,16 @@ class UploadArea extends StatelessWidget {
   final String title;
   final String subtitle;
 
+  /// Cartão baixo e foto escolhida menor (tela de edição com IA).
+  final bool compact;
+
   const UploadArea({
     super.key,
     this.imagePath,
     required this.onImageSelected,
     this.title = 'Começar nova edição',
     this.subtitle = 'Toque para carregar uma foto',
+    this.compact = false,
   });
 
   Future<void> _pickImage(BuildContext context) async {
@@ -37,7 +41,7 @@ class UploadArea extends StatelessWidget {
         onTap: () => _pickImage(context),
         child: Container(
           width: double.infinity,
-          height: 300,
+          height: compact ? 220 : 300,
           decoration: BoxDecoration(
             borderRadius: BorderRadius.circular(12),
             border: Border.all(
@@ -74,6 +78,6 @@ class UploadArea extends StatelessWidget {
       );
     }
 
-    return PhotoPickCard(onTap: () => _pickImage(context));
+    return PhotoPickCard(onTap: () => _pickImage(context), compact: compact);
   }
 }

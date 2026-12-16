@@ -7,6 +7,7 @@ import {
   BFL_INIT_WORKER_LEASE_TTL_SECONDS,
   BFL_QUEUE_TIMEOUT_MS,
   type BflInitJobPayload,
+  sanitizeBflExtraParams,
   getActiveBflTaskCount,
   MAX_BFL_ACTIVE_TASKS,
   releaseWorkerLease,
@@ -169,6 +170,7 @@ async function processGenericBflJob(
     height: payload.height,
     output_format: "jpeg" as const,
     webhook_url: webhookUrl,
+    ...(sanitizeBflExtraParams(payload.bfl_params) ?? {}),
   };
 
   if (payload.storage_paths.length > 0) {
